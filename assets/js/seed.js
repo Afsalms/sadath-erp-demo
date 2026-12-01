@@ -1,0 +1,251 @@
+/* ==========================================================================
+   PlywoodPro – seed.js
+   Realistic sample data (Perumbavoor, Kerala plywood cluster).
+   Dates are generated relative to today so the dashboard always has
+   "today" activity in a demo.
+   ========================================================================== */
+window.PP = window.PP || {};
+
+(function (PP) {
+  'use strict';
+
+  PP.seed = function () {
+    var DB = PP.DB;
+    var today = PP.today();
+    var fyStart = '20' + PP.financialYear(today).slice(0, 2) + '-04-01';
+    function day(off) { return PP.addDays(today, -off); }
+    function at(off, hh, mm) {
+      var d = new Date(day(off) + 'T00:00:00');
+      d.setHours(hh, mm || 0, 0, 0);
+      return d.toISOString();
+    }
+
+    /* ---- settings ---- */
+    DB.setSetting('cashOpening', 75000);
+    DB.setSetting('cashOpeningDate', fyStart);
+
+    /* ---- roles ---- */
+    var allPerms = PP.PERMISSIONS.map(function (p) { return p.key; });
+    var roles = [
+      { id: 'role_owner', code: 'OWNER', name: 'Owner', description: 'Full access to every module, master data, employees and roles.', system: true, status: 'Active', permissions: allPerms },
+      { id: 'role_admin', code: 'ADMIN', name: 'Admin', description: 'Runs weighbridge and accounts day to day. Can view but not change master data.', system: true, status: 'Active',
+        permissions: ['dashboard.view', 'masters.view', 'slips.view', 'slips.create', 'slips.edit', 'slips.delete', 'stock.view', 'stock.manage', 'accounts.view', 'accounts.manage'] },
+      { id: 'role_wb', code: 'WEIGHBRIDGE', name: 'Weighbridge User', description: 'Creates and views weighing slips. No access to accounts or master data.', system: true, status: 'Active',
+        permissions: ['dashboard.view', 'slips.view', 'slips.create'] }
+    ];
+    DB.saveAll('roles', roles);
+
+    /* ---- employees (demo passwords, prototype only) ---- */
+    var emps = [
+      ['emp_owner', 'Anil Varghese', '9847012345', 'owner', 'owner123', 'role_owner'],
+      ['emp_admin', 'Fathima Nazar', '9746023456', 'admin', 'admin123', 'role_admin'],
+      ['emp_acc', 'Shaji Thomas', '9895034567', 'shaji', 'admin123', 'role_admin'],
+      ['emp_wb1', 'Bijo Paul', '9562045678', 'weigh', 'weigh123', 'role_wb'],
+      ['emp_wb2', 'Ramesh Kumar', '8547056789', 'ramesh', 'weigh123', 'role_wb']
+    ].map(function (e) {
+      return { id: e[0], name: e[1], phone: e[2], username: e[3], password: e[4], roleId: e[5], status: 'Active', createdAt: at(200, 9) };
+    });
+    DB.saveAll('employees', emps);
+
+    /* ---- companies ---- */
+    DB.saveAll('companies', [
+      { id: 'co_own', name: 'Periyar Plywoods Pvt. Ltd.', phone: '04842523456', address: 'KIDC Industrial Area, Okkal, Perumbavoor, Ernakulam – 683550', isOwn: true, status: 'Active' },
+      { id: 'co_mal', name: 'Malabar Timber Traders', phone: '9847112233', address: 'Pattimattom Road, Perumbavoor, Ernakulam – 683542', isOwn: false, status: 'Active' },
+      { id: 'co_kal', name: 'Kalady Veneers & Co.', phone: '9447223344', address: 'MC Road, Kalady, Ernakulam – 683574', isOwn: false, status: 'Active' }
+    ]);
+
+    /* ---- categories (system defaults) + subcategories ---- */
+    var cats = [['cat_wood', 'Wood', 'WOOD'], ['cat_unsize', 'Unsize', 'UNSIZE'], ['cat_waste', 'Waste', 'WASTE'],
+      ['cat_core', 'Core', 'CORE'], ['cat_ply', 'Plywood', 'PLYWOOD'], ['cat_resin', 'Resin', 'RESIN']];
+    DB.saveAll('categories', cats.map(function (c, i) {
+      return { id: c[0], name: c[1], code: c[2], system: true, status: 'Active', sort: i + 1 };
+    }));
+    var subs = [];
+    ['cat_wood', 'cat_unsize', 'cat_waste'].forEach(function (cid) {
+      ['Panji', 'Murik', 'Rubber', 'Jungle'].forEach(function (n) {
+        subs.push({ id: 'sub_' + cid.slice(4) + '_' + n.toLowerCase(), categoryId: cid, name: n, status: 'Active' });
+      });
+    });
+    DB.saveAll('subcategories', subs);
+
+    /* ---- trade unions ---- */
+    DB.saveAll('unions', [
+      ['un_citu', 'CITU Headload Workers Union, Perumbavoor', '9447301122', 'CITU Office, Market Road, Perumbavoor'],
+      ['un_intuc', 'INTUC Timber & Plywood Workers Union', '9847302233', 'Near Private Bus Stand, Perumbavoor'],
+      ['un_bms', 'BMS Chumattu Thozhilali Sangham', '9746303344', 'AM Road, Vallam, Perumbavoor'],
+      ['un_stu', 'STU Loading Workers Union', '9895304455', 'Kandanthara, Perumbavoor'],
+      ['un_aituc', 'AITUC General Workers Union', '9562305566', 'Okkal Junction, Perumbavoor']
+    ].map(function (u) { return { id: u[0], name: u[1], phone: u[2], address: u[3], status: 'Active' }; }));
+
+    /* ---- vehicles ---- */
+    DB.saveAll('vehicles', [
+      ['veh1', 'KL-40-K-1234', 'Lorry', 10], ['veh2', 'KL-40-M-5678', 'Truck', 6], ['veh3', 'KL-41-B-2468', 'Lorry', 12],
+      ['veh4', 'KL-07-CD-9012', 'Mini Truck', 4], ['veh5', 'KL-44-F-3355', 'Tractor', 4], ['veh6', 'TN-38-AB-7788', 'Trailer', 14],
+      ['veh7', 'KL-40-P-4411', 'Truck', 6], ['veh8', 'KL-17-H-6620', 'Lorry', 10], ['veh9', 'KL-63-E-1902', 'Mini Truck', 4],
+      ['veh10', 'KL-40-T-8080', 'Lorry', 12]
+    ].map(function (v) { return { id: v[0], number: v[1], type: v[2], wheels: v[3], status: 'Active' }; }));
+
+    /* ---- parties ---- */
+    var parties = [
+      ['pty1', 'Abdul Rasheed K.', '9847401111', 'Supplier', 45000, 'Payable', 'Thottumugham, Aluva'],
+      ['pty2', 'Joseph Mathew Timbers', '9447402222', 'Supplier', 120000, 'Payable', 'Kothamangalam, Ernakulam'],
+      ['pty3', 'Suresh Kumar P.', '9746403333', 'Supplier', 0, 'Payable', 'Kuruppampady, Perumbavoor'],
+      ['pty4', 'Al-Ameen Wood Suppliers', '9895404444', 'Supplier', 68500, 'Payable', 'Vengola, Perumbavoor'],
+      ['pty5', 'Thomas Varghese', '9562405555', 'Both', 15000, 'Receivable', 'Muvattupuzha, Ernakulam'],
+      ['pty6', 'Vinod Plywood Agencies', '9847406666', 'Customer', 86000, 'Receivable', 'Edappally, Kochi'],
+      ['pty7', 'Kerala Board House', '04842407777', 'Customer', 142500, 'Receivable', 'Kalamassery, Ernakulam'],
+      ['pty8', 'Shibu Antony', '9447408888', 'Both', 0, 'Receivable', 'Angamaly, Ernakulam'],
+      ['pty9', 'Rajan Saw Mills', '9746409999', 'Supplier', 32000, 'Payable', 'Kodanad, Ernakulam'],
+      ['pty10', 'Haneefa & Sons Timber', '9895400011', 'Both', 0, 'Payable', 'Pattimattom, Perumbavoor'],
+      ['pty11', 'Coastal Furniture Works', '9562400022', 'Customer', 54000, 'Receivable', 'Thrissur Road, Chalakudy']
+    ].map(function (p) {
+      return { id: p[0], name: p[1], phone: p[2], type: p[3], openingBalance: p[4], openingType: p[5], openingDate: fyStart, address: p[6], status: 'Active' };
+    });
+    DB.saveAll('parties', parties);
+
+    /* ---- banks ---- */
+    DB.saveAll('banks', [
+      ['bank_fed', 'Federal Bank', 'Periyar Plywoods Pvt. Ltd.', '10560200004521', 'Perumbavoor', 'FDRL0001056', 845000],
+      ['bank_sbi', 'State Bank of India', 'Periyar Plywoods Pvt. Ltd.', '38291045672', 'Perumbavoor Town', 'SBIN0070451', 512300],
+      ['bank_sib', 'South Indian Bank', 'Periyar Plywoods Pvt. Ltd.', '0123073000045678', 'Okkal', 'SIBL0000123', 186750],
+      ['bank_hdfc', 'HDFC Bank', 'Periyar Plywoods – Current A/c', '50200012345678', 'Aluva', 'HDFC0001847', 263400],
+      ['bank_csb', 'CSB Bank', 'Periyar Plywoods – Payroll A/c', '004501234567', 'Kalady', 'CSBK0000045', 95000]
+    ].map(function (b) {
+      return { id: b[0], bankName: b[1], accountName: b[2], accountNumber: b[3], branch: b[4], ifsc: b[5], openingBalance: b[6], openingDate: fyStart, status: 'Active' };
+    }));
+
+    /* ---- weighing slips ----
+       [daysAgo, hour, company, category, sub, party, vehicle, union, gross, tare, charge, chargeMode, deduction, rate, unionCh, tea, createdBy] */
+    var slipDefs = [
+      [11, 9, 'co_own', 'cat_wood', 'rubber', 'pty1', 'veh1', 'un_citu', 21450, 8920, 150, 'Cash', 180, 7.2, 1200, 150, 'emp_wb1'],
+      [10, 11, 'co_mal', 'cat_ply', null, 'pty6', 'veh4', 'un_intuc', 7840, 3560, 100, 'Cash', 0, 0, 0, 0, 'emp_wb1'],
+      [9, 10, 'co_own', 'cat_waste', 'panji', 'pty3', 'veh2', 'un_bms', 12680, 6240, 120, 'Cash', 0, 2.6, 0, 0, 'emp_wb2'],
+      [8, 15, 'co_own', 'cat_wood', 'panji', 'pty2', 'veh3', 'un_citu', 24360, 9840, 150, 'Party', 240, 6.4, 1500, 200, 'emp_wb1'],
+      [7, 9, 'co_kal', 'cat_core', null, 'pty7', 'veh9', 'un_stu', 6920, 3110, 100, 'Party', 0, 0, 0, 0, 'emp_wb2'],
+      [6, 12, 'co_own', 'cat_unsize', 'murik', 'pty4', 'veh7', 'un_intuc', 15240, 6980, 120, 'Cash', 0, 4.4, 0, 0, 'emp_wb1'],
+      [5, 10, 'co_own', 'cat_wood', 'jungle', 'pty9', 'veh8', 'un_aituc', 19870, 8460, 150, 'Cash', 150, 5.8, 1100, 150, 'emp_admin'],
+      [4, 14, 'co_mal', 'cat_wood', 'rubber', 'pty5', 'veh5', 'un_bms', 9640, 4120, 100, 'Cash', 0, 0, 0, 0, 'emp_wb2'],
+      [3, 9, 'co_own', 'cat_waste', 'rubber', 'pty10', 'veh2', 'un_citu', 11360, 6210, 120, 'Cash', 0, 2.4, 0, 0, 'emp_wb1'],
+      [3, 16, 'co_kal', 'cat_resin', null, 'pty8', 'veh6', 'un_stu', 28450, 12380, 200, 'Cash', 0, 0, 0, 0, 'emp_wb2'],
+      [2, 11, 'co_own', 'cat_wood', 'murik', 'pty1', 'veh10', 'un_citu', 22980, 9310, 150, 'Cash', 210, 6.9, 1300, 150, 'emp_wb1'],
+      [1, 10, 'co_own', 'cat_unsize', 'rubber', 'pty5', 'veh1', 'un_intuc', 14120, 8890, 120, 'Party', 0, 4.8, 0, 0, 'emp_wb2'],
+      [1, 15, 'co_mal', 'cat_ply', null, 'pty11', 'veh9', 'un_aituc', 6480, 3090, 100, 'Cash', 0, 0, 0, 0, 'emp_wb1'],
+      [0, 8, 'co_own', 'cat_wood', 'rubber', 'pty4', 'veh3', 'un_citu', 23640, 9820, 150, 'Cash', 200, 7.1, 1400, 200, 'emp_wb1'],
+      [0, 10, 'co_kal', 'cat_wood', 'panji', 'pty8', 'veh7', 'un_bms', 16820, 7010, 120, 'Cash', 0, 0, 0, 0, 'emp_wb2'],
+      [0, 11, 'co_own', 'cat_waste', 'jungle', 'pty3', 'veh2', 'un_stu', 10930, 6190, 120, 'Cash', 0, 2.5, 0, 0, 'emp_wb1'],
+      [0, 12, 'co_own', 'cat_unsize', 'panji', 'pty10', 'veh8', 'un_intuc', 13760, 8410, 120, 'Cash', 0, 4.6, 0, 0, 'emp_wb2']
+    ];
+    DB.saveAll('slips', []);
+    DB.saveAll('ledger', []);
+    DB.saveAll('stock', []);
+    DB.saveAll('stockAdjustments', []);
+    DB.setSetting('stockPermsAdded', true);
+    slipDefs.forEach(function (s) {
+      var createdAt = at(s[0], s[1], 10 + (s[6].length * 7) % 40);
+      var date = day(s[0]);
+      var emp = DB.get('employees', s[16]);
+      var catCode = DB.get('categories', s[3]).code;
+      var scenario = PP.slipScenario(s[2], s[3]);
+      var slip = {
+        id: PP.uid('slp'), slipNo: PP.nextNumber('WB', date, 'slips', 'slipNo'), createdAt: createdAt, date: date,
+        createdBy: emp.id, createdByName: emp.name,
+        companyId: s[2], categoryId: s[3], subcategoryId: s[4] ? 'sub_' + s[3].slice(4) + '_' + s[4] : null,
+        unionId: s[7], partyId: s[5], vehicleId: s[6],
+        gross: s[8], tare: s[9], net: s[8] - s[9], charge: s[10], chargeMode: s[11],
+        scenario: scenario,
+        deduction: scenario === 'WOOD' ? s[12] : 0, rate: scenario ? s[13] : 0,
+        unionCharge: scenario === 'WOOD' ? s[14] : 0, teaCharge: scenario === 'WOOD' ? s[15] : 0,
+        remarks: catCode === 'WOOD' && !scenario ? 'Weighment only – external company' : '',
+        status: 'Active', sample: true, images: { front: true, back: true, gross: true, tare: true }
+      };
+      slip.netRate = PP.calcNetRate(scenario, slip);
+      DB.insert('slips', slip);
+      PP.Ledger.postSlip(slip);
+    });
+
+    /* ---- payments & receipts ---- */
+    function voucher(kind, prefix, off, party, amount, mode, bank, ref, desc) {
+      var date = day(off);
+      var v = {
+        id: PP.uid(kind.slice(0, 3)), number: PP.nextNumber(prefix, date, kind + 's', 'number'), date: date,
+        partyId: party, amount: amount, mode: mode, bankId: PP.modeNeedsBank(mode) ? bank : null,
+        reference: ref, description: desc, createdAt: at(off, 13, 5), createdBy: 'emp_admin'
+      };
+      DB.insert(kind + 's', v);
+      PP.Ledger.postVoucher(kind, v);
+    }
+    DB.saveAll('payments', []);
+    DB.saveAll('receipts', []);
+    voucher('payment', 'PAY', 10, 'pty1', 45000, 'Bank Transfer', 'bank_fed', 'NEFT/FDRL/88213', 'Opening balance settled');
+    voucher('payment', 'PAY', 9, 'pty2', 60000, 'Cheque', 'bank_sbi', 'CHQ 004512', 'Part payment – old dues');
+    voucher('payment', 'PAY', 6, 'pty3', 16000, 'Cash', null, '', 'Waste load payment');
+    voucher('payment', 'PAY', 4, 'pty4', 50000, 'UPI', 'bank_hdfc', 'UPI 6021884512', 'Advance against supplies');
+    voucher('payment', 'PAY', 2, 'pty9', 40000, 'Bank Transfer', 'bank_fed', 'IMPS 7745120', 'Jungle wood load');
+    voucher('payment', 'PAY', 0, 'pty1', 50000, 'Cheque', 'bank_sbi', 'CHQ 004519', 'Rubber wood loads');
+    voucher('receipt', 'RCT', 9, 'pty6', 40000, 'Bank Transfer', 'bank_fed', 'NEFT 31A20455', 'Against opening balance');
+    voucher('receipt', 'RCT', 7, 'pty7', 75000, 'Cheque', 'bank_sib', 'CHQ 120044', 'Part payment');
+    voucher('receipt', 'RCT', 5, 'pty5', 15000, 'Cash', null, '', 'Opening balance cleared');
+    voucher('receipt', 'RCT', 3, 'pty11', 30000, 'UPI', 'bank_hdfc', 'UPI 5521907733', '');
+    voucher('receipt', 'RCT', 1, 'pty8', 12000, 'Cash', null, '', 'Weighment and resin handling');
+    voucher('receipt', 'RCT', 0, 'pty7', 42500, 'Bank Transfer', 'bank_fed', 'RTGS FDRL26119', 'Balance payment');
+
+    /* ---- account heads ---- */
+    DB.saveAll('heads', [
+      { id: 'hd_wb', kind: 'income', name: PP.WB_INCOME_HEAD, system: true, auto: true },
+      { id: 'hd_scrap', kind: 'income', name: 'Scrap Sale', system: true },
+      { id: 'hd_rent', kind: 'income', name: 'Rent Received', system: true },
+      { id: 'hd_comm', kind: 'income', name: 'Commission Received', system: true },
+      { id: 'hd_oinc', kind: 'income', name: 'Other Income', system: true },
+      { id: 'hd_elec', kind: 'expense', name: 'Electricity', system: true },
+      { id: 'hd_fuel', kind: 'expense', name: 'Diesel & Fuel', system: true },
+      { id: 'hd_sal', kind: 'expense', name: 'Salaries & Wages', system: true },
+      { id: 'hd_tea', kind: 'expense', name: 'Tea & Refreshments', system: true },
+      { id: 'hd_rep', kind: 'expense', name: 'Repairs & Maintenance', system: true },
+      { id: 'hd_load', kind: 'expense', name: 'Loading & Unloading', system: true },
+      { id: 'hd_off', kind: 'expense', name: 'Office Expenses', system: true },
+      { id: 'hd_oexp', kind: 'expense', name: 'Other Expenses', system: true }
+    ]);
+
+    /* ---- manual income / expense ---- */
+    DB.saveAll('incomeExpenses', []);
+    function ie(kind, off, head, party, amount, mode, bank, desc) {
+      var date = day(off);
+      var r = {
+        id: PP.uid(kind.slice(0, 3)), kind: kind, number: PP.nextNumber(kind === 'income' ? 'INC' : 'EXP', date, 'incomeExpenses', 'number'),
+        date: date, head: head, partyId: party, amount: amount, mode: mode, bankId: PP.modeNeedsBank(mode) ? bank : null,
+        description: desc, createdAt: at(off, 17, 20), createdBy: 'emp_admin'
+      };
+      DB.insert('incomeExpenses', r);
+      PP.Ledger.postIncomeExpense(r);
+    }
+    ie('income', 8, 'Scrap Sale', 'pty10', 18500, 'Cash', null, 'Sold veneer scrap – 1 load');
+    ie('income', 5, 'Rent Received', null, 25000, 'Bank Transfer', 'bank_sib', 'Godown rent – Vallam');
+    ie('income', 0, 'Commission Received', 'pty6', 6200, 'UPI', 'bank_hdfc', 'Commission on board sale');
+    ie('expense', 10, 'Electricity', null, 38640, 'Bank Transfer', 'bank_fed', 'KSEB bill – weighbridge & yard');
+    ie('expense', 7, 'Diesel & Fuel', null, 12400, 'Cash', null, 'Diesel for loader');
+    ie('expense', 6, 'Salaries & Wages', null, 68000, 'Bank Transfer', 'bank_csb', 'Weighbridge staff salary');
+    ie('expense', 3, 'Repairs & Maintenance', null, 7850, 'UPI', 'bank_hdfc', 'Load cell calibration');
+    ie('expense', 1, 'Loading & Unloading', 'pty1', 3200, 'Cash', null, 'Extra unloading charges');
+    ie('expense', 0, 'Tea & Refreshments', null, 640, 'Cash', null, 'Tea for drivers and staff');
+
+    /* ---- stock adjustments (opening stock + issues to production) ---- */
+    function adj(off, dir, cat, sub, qty, reason, remarks) {
+      var date = off === 'fy' ? fyStart : day(off);
+      var a = {
+        id: PP.uid('adj'), number: PP.nextNumber('STK', date, 'stockAdjustments', 'number'), date: date, direction: dir,
+        categoryId: cat, subcategoryId: sub ? 'sub_' + cat.slice(4) + '_' + sub : null, qty: qty, reason: reason, remarks: remarks,
+        createdAt: off === 'fy' ? fyStart + 'T09:00:00.000Z' : at(off, 18, 0), createdBy: 'emp_admin', createdByName: 'Fathima Nazar'
+      };
+      DB.insert('stockAdjustments', a);
+      PP.Stock.postAdjustment(a);
+    }
+    adj('fy', 'In', 'cat_wood', 'rubber', 18500, 'Opening stock', 'Yard count on 1 April');
+    adj('fy', 'In', 'cat_wood', 'panji', 9200, 'Opening stock', 'Yard count on 1 April');
+    adj('fy', 'In', 'cat_waste', 'rubber', 4300, 'Opening stock', 'Yard count on 1 April');
+    adj(9, 'Out', 'cat_wood', 'rubber', 16000, 'Issued to production', 'Peeling line 1');
+    adj(6, 'Out', 'cat_wood', 'panji', 12500, 'Issued to production', 'Peeling line 2');
+    adj(4, 'Out', 'cat_waste', 'panji', 5000, 'Issued to production', 'Boiler fuel');
+    adj(2, 'Out', 'cat_unsize', 'murik', 6000, 'Issued to production', 'Core making');
+    adj(1, 'Out', 'cat_wood', 'jungle', 450, 'Wastage / loss', 'Rotten logs removed');
+  };
+})(window.PP);

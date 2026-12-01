@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · PlywoodPro</title>
+  <meta name="theme-color" content="#1e4d36">
+  <link rel="icon" href="assets/images/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="assets/vendor/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body data-base="" data-page="login">
+  <div class="pp-login">
+    <section class="pp-login-art">
+      <div class="d-flex align-items-center gap-2">
+        <span class="pp-logo" style="background:#fff;color:#1e4d36"><i class="bi bi-layers-fill"></i></span>
+        <span class="fs-5 text-white">Plywood<b>Pro</b></span>
+      </div>
+      <div class="my-4">
+        <h1>Weighbridge, parties and accounts in one place.</h1>
+        <ul class="list-unstyled mt-4 mb-0 pp-login-points">
+          <li class="mb-2"><i class="bi bi-check2-circle me-2"></i>Weighing slips with photo evidence and A4 printing</li>
+          <li class="mb-2"><i class="bi bi-check2-circle me-2"></i>Purchase payables calculated from every own-company load</li>
+          <li class="mb-2"><i class="bi bi-check2-circle me-2"></i>Party statements, day book, banks, payments and receipts</li>
+        </ul>
+      </div>
+      <div class="small opacity-75 pp-login-points">Phase 1 working prototype · data is stored only in this browser</div>
+    </section>
+
+    <section class="pp-login-form">
+      <div class="pp-login-card">
+        <h2 class="h4 fw-bold mb-1">Sign in</h2>
+        <p class="text-muted small mb-4">Use your employee username and password.</p>
+        <div id="loginAlert" class="alert alert-danger d-none py-2 small" role="alert"></div>
+        <form id="loginForm" novalidate>
+          <div class="mb-3 pp-field">
+            <label class="form-label" for="username">Username</label>
+            <input class="form-control" id="username" name="username" autocomplete="username" placeholder="e.g. owner" required>
+          </div>
+          <div class="mb-3 pp-field">
+            <label class="form-label" for="password">Password</label>
+            <div class="input-group">
+              <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required>
+              <button class="btn btn-light border" type="button" id="togglePwd" aria-label="Show password"><i class="bi bi-eye"></i></button>
+            </div>
+          </div>
+          <button class="btn btn-primary w-100" type="submit" style="min-height:44px">Sign in</button>
+        </form>
+
+        <div class="mt-4">
+          <div class="small fw-semibold text-muted mb-2">Demo accounts — tap to fill</div>
+          <div class="d-grid gap-2" id="demoUsers"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="assets/vendor/jquery.min.js"></script>
+  <script src="assets/vendor/bootstrap.bundle.min.js"></script>
+  <script src="assets/vendor/jquery.validate.min.js"></script>
+  <script src="assets/js/storage.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/common.js"></script>
+  <script src="assets/js/validation.js"></script>
+  <script src="assets/js/ledger.js"></script>
+  <script src="assets/js/stock.js"></script>
+  <script src="assets/js/seed.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

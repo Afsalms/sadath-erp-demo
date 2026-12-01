@@ -1,0 +1,83 @@
+# PlywoodPro – Phase 1 frontend prototype
+
+A working, responsive ERP prototype for a plywood manufacturing and trading company. It covers the weighbridge, master data, party accounts, day book, banks, payments and receipts. It uses plain HTML, Bootstrap 5.3, jQuery 3.7, jQuery Validation 1.21 and Bootstrap Icons. All libraries are bundled in `assets/vendor`, so it also runs offline.
+
+## Run it
+
+Serve the folder over HTTP. IndexedDB, which holds the slip photos, does not work reliably from `file://`.
+
+```bash
+cd plywoodpro
+python3 -m http.server 8000
+# open http://localhost:8000/login.html
+```
+
+Demo logins (also shown on the login page as one-tap buttons):
+
+| Role | Username | Password |
+|---|---|---|
+| Owner | `owner` | `owner123` |
+| Admin | `admin` | `admin123` (also `shaji`) |
+| Weighbridge User | `weigh` | `weigh123` (also `ramesh`) |
+
+You can reset the sample data from the user menu. Only the Owner sees this option (**Reset demo data**).
+
+## Structure
+
+```
+index.html            Dashboard
+login.html            Sign in
+system.html           Reset demo data (Owner)
+masters/              parties, companies, categories, unions, vehicles, employees, roles
+weighbridge/          slip-form (create/edit), slips (register), slip-details (view/print)
+inventory/            stock (summary), stock-movement (ledger + adjustments)
+accounts/             party-statements, day-book, income-expenses, banks, payments, receipts
+assets/css/           style.css (design system), print.css (A4 print rules)
+assets/js/
+  storage.js          LocalStorage collections, document numbers, IndexedDB image store, simulated scale
+  auth.js             Simulated login, permission list, login page
+  common.js           Formatting (INR, kg, dates), toasts, table→card component, form fields, CSV
+  validation.js       jQuery Validation defaults + rules (phone, vehicle no., IFSC, unique, custom)
+  ledger.js           Accounting engine shared by every module
+  stock.js            Stock engine + Stock Summary / Stock Movement / Stock Adjustment screens
+  seed.js             Realistic sample data (dates relative to today)
+  app.js              Shell: sidebar, top bar, guard, page bootstrap
+  masters.js          Config-driven master screens + categories + roles
+  weighbridge.js      Slip form, register, details and print
+  accounts.js         Statements, day book, income/expense, banks, payments, receipts
+  dashboard.js        Dashboard + reset page
+```
+
+Each page is a small HTML shell. Its `<body>` sets `data-page`, `data-perm` and `data-nav`, and `app.js` uses these to build the layout, check the permission and start the right module. Add, edit and view screens are separate pages selected by query string (`?action=new`, `?action=edit&id=…`, `?id=…`). No modals are used.
+
+## Business rules implemented
+
+- **Own company:** only one active own-company record is allowed, and this is enforced in the form and in the status toggle.
+- **Purchase scenarios:** Own company + Wood, Waste or Unsize. The extra fields appear and disappear as the company or category changes.
+  - Wood: `(Net − Deduction) × Rate − Union − Tea`
+  - Waste / Unsize: `Net × Rate`
+- **Validation:** weights cannot be negative, tare must be below gross, the deduction cannot exceed the net weight, and the net rate cannot be negative. All four photos are required, with preview, replace and remove.
+- **Posting on save:** every slip posts *Income From Weighbridge*. The charge is either paid in cash or added to the party's account. Purchase scenarios also post a payable to the party.
+- **Ledger traceability:** each ledger row stores `sourceType` + `sourceId`. Editing a slip replaces its rows, so nothing is duplicated. Deleting a slip marks it **Void** and keeps its number, so numbering has no gaps, and it removes the slip's ledger rows. The delete screen shows exactly what will be reversed.
+- **Stock:** saving an own-company Wood, Unsize or Waste slip adds stock for that category and subcategory. Wood counts its accepted weight (net − deduction); Waste and Unsize count net weight. Editing the slip replaces its stock entry, and deleting it or switching it to an external company removes the entry.
+- **Stock adjustments:** these record opening stock, issues to production, sales, wastage and physical-count corrections. A stock-out cannot exceed the stock available. Stock Movement shows a running balance per item, and both stock screens can be printed or exported as CSV.
+- **No duplicate weighbridge income:** *Income From Weighbridge* cannot be chosen for a manual income entry.
+- **Bank account required:** a bank account is required for Bank Transfer, UPI and Cheque. A cheque also needs its cheque number.
+- **Permissions:** permissions are checked on page load and again when each action runs, not only by hiding menus. The Owner can edit the Admin and Weighbridge User permissions in Role Management.
+
+### Debit / Credit convention
+
+- **Party statement:** Debit means the party owes us more or we paid them (payments, charges on account). Credit means we owe the party more or they paid us (purchase payables, receipts). The balance is shown as *Dr* (receivable) or *Cr* (payable), and opening balances are included.
+- **Day book:** amounts are shown against the account named in the row. The opening and closing balances are cash plus all banks. Non-cash rows (purchase payables, charges on account) are tagged.
+
+## Moving to Django + PostgreSQL later
+
+- Every `PP.DB` collection corresponds to a model: `parties`, `companies`, `categories`, `subcategories`, `unions`, `vehicles`, `employees`, `roles`, `slips`, `ledger`, `banks`, `payments`, `receipts`, `incomeExpenses`, `heads`, `stock` (movements), `stockAdjustments`.
+- To connect a backend, replace the `PP.DB` methods and `PP.Ledger.post*` with API calls. Posting should happen server-side inside a transaction.
+- **Weighbridge hardware:** replace `PP.Weighbridge.read()` in `storage.js`. It currently returns a simulated reading. Point it to a local agent or serial bridge that returns the indicator weight.
+- **Photos:** `PP.Images` stores Blobs in IndexedDB. In production these become file uploads (for example S3 or the local filesystem through Django storage).
+
+## Limitations
+
+- LocalStorage is **not** a production database. The data belongs to one browser profile, has no multi-user sync and is not backed up.
+- Passwords are stored in plain text in the browser for the demo. Real authentication must happen on the server with hashed passwords.
