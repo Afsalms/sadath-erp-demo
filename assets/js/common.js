@@ -241,6 +241,17 @@ window.PP = window.PP || {};
               (op.disabled ? ' disabled' : '') + '>' + PP.esc(lab) + '</option>';
           }).join('') + '</select>';
         break;
+      case 'static':
+        input = '<div class="pp-static">' + (f.html || '') + '</div>';
+        break;
+      case 'checks':
+        var sel = Array.isArray(v) ? v : [];
+        input = '<div class="pp-checks" id="' + id + '">' + (f.options || []).map(function (op, i) {
+          var cid = id + '_' + i;
+          return '<div class="form-check"><input class="form-check-input" type="checkbox" name="' + f.name + '" id="' + cid + '" value="' + PP.esc(op.value) + '"' +
+            (sel.indexOf(op.value) !== -1 ? ' checked' : '') + (i === 0 ? ' data-first="1"' : '') + '><label class="form-check-label" for="' + cid + '">' + PP.esc(op.label) + '</label></div>';
+        }).join('') + '</div>';
+        break;
       case 'textarea':
         input = '<textarea class="form-control" rows="' + (f.rows || 2) + '"' + attrs + '>' + PP.esc(v) + '</textarea>';
         break;
@@ -263,7 +274,7 @@ window.PP = window.PP || {};
           ' value="' + PP.esc(v) + '"' + attrs + '>';
     }
     return '<div class="' + (f.col || 'col-md-6') + ' pp-field" data-field="' + f.name + '">' +
-      '<label class="form-label" for="' + (f.type === 'radio' ? id + '_0' : id) + '">' + PP.esc(f.label) + req + '</label>' +
+      '<label class="form-label" for="' + (f.type === 'radio' || f.type === 'checks' ? id + '_0' : id) + '">' + PP.esc(f.label) + req + '</label>' +
       input + (f.help ? '<div class="form-text">' + f.help + '</div>' : '') + '</div>';
   };
 

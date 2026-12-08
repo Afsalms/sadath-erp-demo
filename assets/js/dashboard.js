@@ -28,7 +28,8 @@
       var $p = $('#pp-page');
       $p.html(PP.pageHeader({
         title: 'Dashboard', crumbs: [{ label: 'Dashboard' }],
-        subtitle: greet + ', ' + PP.esc(user.name.split(' ')[0]) + '. Here is ' + PP.fmt.date(today) + ' at a glance.',
+        subtitle: greet + ', ' + PP.esc(user.name.split(' ')[0]) + '. Here is <b>' + PP.esc(PP.Company.current().name || '') + '</b> on ' + PP.fmt.date(today) + '.' +
+          (PP.Company.list().length > 1 ? ' <span class="text-muted">Switch company at the top to see another company\'s books.</span>' : ''),
         actions: (PP.Auth.can('slips.create') ? '<a class="btn btn-primary" href="' + PP.url('weighbridge/slip-form.html') + '"><i class="bi bi-plus-lg"></i> New weighing slip</a>' : '') +
           (canAcc && PP.Auth.can('accounts.manage') ? '<a class="btn btn-light" href="' + PP.url('accounts/payments.html?action=new') + '"><i class="bi bi-box-arrow-up-right"></i> Payment</a><a class="btn btn-light" href="' + PP.url('accounts/receipts.html?action=new') + '"><i class="bi bi-box-arrow-in-down-left"></i> Receipt</a>' : '')
       }));

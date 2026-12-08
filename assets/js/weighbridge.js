@@ -8,7 +8,8 @@
 
   function nameOf(coll, id, key) { var r = DB.get(coll, id); return r ? r[key || 'name'] : ''; }
   function num(v) { var n = parseFloat(v); return isNaN(n) ? null : n; }
-  function ownCompany() { return DB.where('companies', function (c) { return c.isOwn && c.status === 'Active'; })[0] || DB.where('companies', function (c) { return c.isOwn; })[0]; }
+  function ownCompany() { return PP.Company.current(); }
+  function coTag(c) { return c.id === PP.Company.id() ? 'own company' : c.isOwn ? 'sister company' : ''; }
 
   /* ===================================================================
      CREATE / EDIT
@@ -42,7 +43,7 @@
         subtitle: editing ? 'Changes update this slip\'s accounting entries — nothing is duplicated.' : 'Weights are entered manually in this prototype. “Read scale” simulates the weighbridge indicator.'
       }));
 
-      var companyOpts = PP.options('companies', { include: s.companyId, label: function (c) { return c.name + (c.isOwn ? ' — own company' : ''); } });
+      var companyOpts = PP.options('companies', { include: s.companyId, label: function (c) { return c.name + (coTag(c) ? ' — ' + coTag(c) : ''); } });
       var catOpts = PP.options('categories', { include: s.categoryId });
       catOpts.sort(function (a, b) { return ((DB.get('categories', a.value) || {}).sort || 99) - ((DB.get('categories', b.value) || {}).sort || 99); });
       var partyOpts = PP.options('parties', { include: s.partyId, label: function (p) { return p.name + ' (' + p.type + ')'; } });
@@ -207,7 +208,8 @@
       }
       var kind = !co ? '<span class="text-muted">Select a company to see how this slip is treated.</span>'
         : sc ? '<span class="badge text-bg-primary pp-badge">Purchase</span> Own company + ' + PP.esc(PP.PURCHASE_SCENARIOS[sc].label) + ' — net rate becomes a payable.'
-          : co.isOwn ? '<span class="badge text-bg-light pp-badge">Weighment</span> Own company, but this category has no purchase calculation.'
+          : co.id === PP.Company.id() ? '<span class="badge text-bg-light pp-badge">Weighment</span> Own company, but this category has no purchase calculation.'
+          : co.isOwn ? '<span class="badge text-bg-light pp-badge">Weighment only</span> Sister company — record its purchase in its own books (switch company at the top).'
             : '<span class="badge text-bg-light pp-badge">Weighment only</span> External company — no purchase entry.';
       $('#postPreview').html('<p class="small mb-2">' + kind + '</p>' + rows.join('') +
         '<dl class="pp-dl small mt-3 mb-0"><dt>Net weight</dt><dd class="text-end pp-num">' + (v.net === null ? '—' : PP.fmt.kg(v.net)) + '</dd>' +
@@ -510,7 +512,7 @@
       var cat = DB.get('categories', s.categoryId) || {};
       var sub = DB.get('subcategories', s.subcategoryId);
       function row(k, v, em) { return '<tr' + (em ? ' class="em"' : '') + '><th>' + k + '</th><td>' + v + '</td></tr>'; }
-      var left = row('Company', PP.esc(co.name) + (co.isOwn ? ' <small>(own)</small>' : '')) + row('Party', PP.esc(nameOf('parties', s.partyId))) +
+      var left = row('Company', PP.esc(co.name) + (coTag(co) ? ' <small>(' + coTag(co) + ')</small>' : '')) + row('Party', PP.esc(nameOf('parties', s.partyId))) +
         row('Vehicle Number', PP.esc(veh.number) + ' <small>' + PP.esc(veh.type || '') + '</small>') + row('Category', PP.esc(cat.name)) +
         row('Subcategory', sub ? PP.esc(sub.name) : '—') + row('Trade Union', PP.esc(nameOf('unions', s.unionId))) + row('Operator', PP.esc(s.createdByName));
       var right = row('Gross Weight', PP.fmt.kg(s.gross)) + row('Tare Weight', PP.fmt.kg(s.tare)) + row('Net Weight', PP.fmt.kg(s.net), true) +

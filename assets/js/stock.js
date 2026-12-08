@@ -163,7 +163,7 @@ PP.pages = PP.pages || {};
     }).join('');
   }
   function printHeader(title, sub) {
-    var own = DB.where('companies', function (c) { return c.isOwn && c.status === 'Active'; })[0] || {};
+    var own = PP.Company.current();
     return '<div class="print-only mb-3"><div class="d-flex justify-content-between align-items-end border-bottom border-2 pb-2" style="border-color:#1e4d36!important">' +
       '<div><div class="fw-bold fs-5">' + PP.esc(own.name || 'PlywoodPro') + '</div><div class="small">' + PP.esc(own.address || '') + '</div></div>' +
       '<div class="text-end"><div class="fw-bold">' + PP.esc(title) + '</div><div class="small">' + sub + '</div></div></div></div>';

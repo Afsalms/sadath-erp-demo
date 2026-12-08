@@ -422,3 +422,13 @@ div.invalid-feedback[id$="-error"] { display: block; }
 .pp-net-break { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem 1.25rem; font-size: .8rem; }
 .pp-net-break div span { display: block; color: #cfe3d7; font-size: .72rem; }
 .pp-net-break b { font-variant-numeric: tabular-nums; }
+
+/* ---------- company switcher ---------- */
+.pp-co-switch, .pp-co-single { display: flex; align-items: center; gap: .45rem; min-width: 0; }
+.pp-co-switch i, .pp-co-single i { color: var(--pp-green); }
+.pp-co-switch .form-select { min-height: 38px; font-weight: 600; border-color: #b9cfc2; background-color: var(--pp-green-50); max-width: 280px; }
+.pp-co-single span { font-weight: 600; font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+@media (max-width: 575.98px) {
+  .pp-co-switch .form-select { max-width: 46vw; font-size: .8rem; }
+  .pp-co-single span { max-width: 40vw; font-size: .8rem; }
+}

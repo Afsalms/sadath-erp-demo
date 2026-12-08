@@ -79,7 +79,7 @@ window.PP = window.PP || {};
 
   /* ----- GST helpers ----- */
   PP.Gst = {
-    ownCompany: function () { return DB.where('companies', function (c) { return c.isOwn && c.status === 'Active'; })[0] || {}; },
+    ownCompany: function () { return PP.Company.current(); },
     registered: function () { return !!PP.Gst.ownCompany().gstin; },
     ownState: function () { var g = PP.Gst.ownCompany().gstin; return g ? g.slice(0, 2) : '32'; },
     wbRate: function () { return PP.Gst.registered() ? Number(DB.setting('wbGstRate', 18)) : 0; },
@@ -114,7 +114,8 @@ window.PP = window.PP || {};
   };
   PP.slipScenario = function (companyId, categoryId) {
     var co = DB.get('companies', companyId), cat = DB.get('categories', categoryId);
-    if (!co || !cat || !co.isOwn) return null;
+    // a purchase only when the load is for the company whose books are selected
+    if (!co || !cat || !co.isOwn || co.id !== PP.Company.id()) return null;
     return PP.PURCHASE_SCENARIOS[cat.code] ? cat.code : null;
   };
   PP.calcNetRate = function (scenario, s) {

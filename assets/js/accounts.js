@@ -9,7 +9,7 @@
 
   /* ---------------------------------------------------------------- helpers */
   function nameOf(coll, id, key) { var r = DB.get(coll, id); return r ? r[key || 'name'] : ''; }
-  function ownCompany() { return DB.where('companies', function (c) { return c.isOwn && c.status === 'Active'; })[0] || {}; }
+  function ownCompany() { return PP.Company.current(); }
   function typeBadge(t) { var d = PP.ENTRY_TYPES[t]; return '<span class="pp-type-badge text-bg-' + d.cls + '">' + d.label + '</span>'; }
   function maskAcc(n) { n = String(n || ''); return n.length > 4 ? '•••• ' + n.slice(-4) : n; }
   function bankLabel(b) { return b ? b.bankName + ' · ' + maskAcc(b.accountNumber) : ''; }

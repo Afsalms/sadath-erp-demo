@@ -58,7 +58,7 @@
           { name: 'supplierCategoryId', label: 'Supplier Category', type: 'select', col: 'col-md-6 js-supplier', options: PP.options('supplierCategories', { include: rec && rec.supplierCategoryId }), placeholderOption: 'Select supplier category…' },
           { name: 'customerCategoryId', label: 'Customer Category', type: 'select', col: 'col-md-6 js-customer', options: PP.options('customerCategories', { include: rec && rec.customerCategoryId }), placeholderOption: 'Select customer category…' },
           { name: 'gstin', label: 'GSTIN (optional)', placeholder: 'e.g. 32ABCDE1234F1Z5', attrs: ' style="text-transform:uppercase" autocomplete="off" maxlength="15"', help: 'Leave blank for unregistered parties. GST on purchases defaults to 0 without a GSTIN.' },
-          { name: 'openingBalance', label: 'Opening Balance', type: 'money', default: '0', required: true, col: 'col-md-4', help: 'Enter 0 if nothing was outstanding.' },
+          { name: 'openingBalance', label: 'Opening Balance', type: 'money', default: '0', required: true, col: 'col-md-4', help: 'In the books of <b>' + PP.esc(PP.Company.current().name) + '</b>. Each own company keeps its own opening balance.' },
           { name: 'openingType', label: 'Opening Balance Type', type: 'radio', options: ['Receivable', 'Payable'], default: 'Payable', required: true, col: 'col-md-4' },
           { name: 'openingDate', label: 'Opening Balance Date', type: 'date', required: true, col: 'col-md-4' },
           { name: 'address', label: 'Address', type: 'textarea', placeholder: 'Street, place, district – PIN', col: 'col-12', required: true }
@@ -122,13 +122,15 @@
 
     companies: {
       title: 'Company Master', singular: 'Company', coll: 'companies', icon: 'building', perm: 'masters.manage',
-      subtitle: 'Companies a load can be weighed for. Exactly one active record is marked as our own company — own-company slips are treated as purchases.',
+      subtitle: 'Companies a load can be weighed for. Mark your own companies as “Own” — each one keeps separate books and can be selected from the company switcher at the top.',
       fields: [
         { name: 'name', label: 'Company Name', placeholder: 'e.g. Malabar Timber Traders', required: true },
         { name: 'phone', label: 'Phone Number', type: 'tel', placeholder: 'Mobile or landline with STD code', required: true },
         { name: 'isOwn', label: 'Is Own Company', type: 'radio', options: ['No', 'Yes'], default: 'No', required: true,
-          help: 'Selecting the own company on a weighing slip treats the load as a purchase.' },
+          help: 'Own companies get their own books (slips, accounts, stock, banks, labour). A slip is a purchase when the load is for the company currently selected at the top.' },
         STATUS,
+        { name: 'code', label: 'Document code', placeholder: 'e.g. PPL', col: 'col-md-6 js-own-only', attrs: ' style="text-transform:uppercase" maxlength="6" autocomplete="off"',
+          help: 'Goes in front of this company\'s numbers, e.g. <b>PPL</b>/WB/26-27/0001, so every company has separate numbers. Changing it affects new documents only.' },
         { name: 'gstin', label: 'GSTIN', placeholder: 'e.g. 32AAACP1234F1Z5', attrs: ' style="text-transform:uppercase" autocomplete="off" maxlength="15"',
           help: 'For the own company this turns on GST: weighbridge charges and purchases use it, and its state decides CGST + SGST or IGST.' },
         { name: 'address', label: 'Address', type: 'textarea', col: 'col-12', placeholder: 'Street, place, district – PIN', required: true }
@@ -138,12 +140,21 @@
           name: { required: true, minlength: 3, maxlength: 80, unique: { coll: 'companies', field: 'name', exceptId: currentId, message: 'A company with this name already exists.' } },
           phone: { required: true, phoneIN: true },
           gstin: { gstin: true },
+          code: {
+            required: function () { return $('[name=isOwn]:checked').val() === 'Yes'; },
+            custom: { fn: function (v) { return !v || /^[A-Z0-9]{2,6}$/i.test(v) ? true : 'Use 2–6 letters or digits, e.g. PPL.'; } },
+            unique: { coll: 'companies', field: 'code', exceptId: currentId, message: 'Another company already uses this code.' }
+          },
           isOwn: { custom: { fn: function () {
             var own = $('[name=isOwn]:checked').val() === 'Yes';
             var active = $('[name=status]:checked').val() === 'Active';
-            if (!own || !active) return true;
-            var other = DB.where('companies', function (c) { return c.isOwn && c.status === 'Active' && c.id !== currentId(); })[0];
-            return other ? 'Only one active own company is allowed. "' + other.name + '" is already marked as own — mark it inactive or "No" first.' : true;
+            var id = currentId();
+            if (id && id === PP.Company.id() && (!own || !active)) return 'This is the company you are working in. Switch to another company at the top before changing it.';
+            if (id && (!own || !active)) {
+              var others = PP.Company.all().filter(function (c) { return c.id !== id; });
+              if (!others.length) return 'At least one active own company is required.';
+            }
+            return true;
           } } }
         };
       },
@@ -152,16 +163,22 @@
         test: function (r, v) { return v === 'yes' ? r.isOwn : !r.isOwn; } }],
       columns: function () {
         return [
-          { label: 'Company', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>' + (r.isOwn ? ' <span class="badge text-bg-primary pp-badge ms-1">Own company</span>' : ''); } },
+          { label: 'Company', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>' + (r.isOwn ? ' <span class="badge text-bg-primary pp-badge ms-1">Own company</span>' : '') + (r.id === PP.Company.id() ? ' <span class="badge text-bg-light pp-badge">Selected</span>' : '') + (r.code ? ' <span class="badge text-bg-light pp-badge pp-num">' + PP.esc(r.code) + '</span>' : ''); } },
           { label: 'Phone', render: function (r) { return '<span class="pp-num">' + PP.esc(r.phone) + '</span>'; } },
           { label: 'Address', render: function (r) { return '<span class="small">' + PP.esc(r.address) + '</span>'; } },
           { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
         ];
       },
       toForm: function (r) { return $.extend({}, r, { isOwn: r.isOwn ? 'Yes' : 'No' }); },
-      toRecord: function (d) { return { name: d.name, phone: d.phone, isOwn: d.isOwn === 'Yes', gstin: (d.gstin || '').toUpperCase(), address: d.address, status: d.status }; },
+      toRecord: function (d) { return { name: d.name, phone: d.phone, isOwn: d.isOwn === 'Yes', code: d.isOwn === 'Yes' ? (d.code || '').toUpperCase() : '', gstin: (d.gstin || '').toUpperCase(), address: d.address, status: d.status }; },
+      formReady: function ($form) {
+        function sync() { $('.js-own-only').toggleClass('d-none', $('[name=isOwn]:checked').val() !== 'Yes'); }
+        $form.on('change', '[name=isOwn]', sync);
+        sync();
+      },
       inUse: function (id) { return slipsUsing('companyId', id); },
-      viewRows: function (r) { return [['Company Name', PP.esc(r.name)], ['Phone', PP.esc(r.phone)], ['Own Company', r.isOwn ? 'Yes — slips are treated as purchases' : 'No'], ['GSTIN', PP.esc(r.gstin) || '<span class="text-muted">Not registered</span>'], ['Address', PP.esc(r.address)], ['Status', PP.statusBadge(r.status)], ['Weighing slips', slipsUsing('companyId', r.id)]]; }
+      viewRows: function (r) { return [['Company Name', PP.esc(r.name)], ['Phone', PP.esc(r.phone)], ['Own Company', r.isOwn ? 'Yes — has its own books' + (r.id === PP.Company.id() ? ' <span class="badge text-bg-primary pp-badge">Currently selected</span>' : '') : 'No'], ['Document code', r.isOwn ? (r.code ? '<span class="pp-num fw-semibold">' + PP.esc(r.code) + '</span> — numbers look like ' + PP.esc(r.code) + '/WB/' + PP.financialYear() + '/0001' : '<span class="text-danger">Not set</span>') : '—'],
+          ['GSTIN', PP.esc(r.gstin) || '<span class="text-muted">Not registered</span>'], ['Address', PP.esc(r.address)], ['Status', PP.statusBadge(r.status)], ['Weighing slips', slipsUsing('companyId', r.id)]]; }
     },
 
     unions: {
@@ -280,7 +297,7 @@
 
     labours: {
       title: 'Labour Master', singular: 'Labour', coll: 'labours', icon: 'person-workspace', perm: 'masters.manage',
-      subtitle: 'Factory workers paid wages. Each labour has a statement of wages, advances and payments.',
+      subtitle: 'Factory workers of the selected company. Each labour has a statement of wages, advances and payments.',
       fields: function (rec) {
         return [
           { name: 'name', label: 'Labour Name', placeholder: 'Full name', required: true },
@@ -332,8 +349,26 @@
           { name: 'password', label: rec ? 'New Password' : 'Password', type: 'password', required: !rec, attrs: ' autocomplete="new-password"',
             placeholder: rec ? 'Leave blank to keep current password' : 'At least 6 characters' },
           { name: 'password2', label: 'Confirm Password', type: 'password', required: !rec, attrs: ' autocomplete="new-password"', placeholder: 'Re-enter password' },
-          STATUS
+          STATUS,
+          { name: 'companyAccess', label: 'Company access', type: 'radio', required: true, col: 'col-md-6 js-access',
+            options: [{ value: 'all', label: 'All companies' }, { value: 'selected', label: 'Selected companies' }], default: 'all',
+            help: '“All companies” also includes own companies added later.' },
+          { name: 'companyIds', label: 'Companies this employee can open', type: 'checks', col: 'col-md-6 js-access js-access-list',
+            options: PP.Company.all().map(function (c) { return { value: c.id, label: c.name }; }) },
+          { name: 'ownerNote', label: 'Company access', type: 'static', col: 'col-12 js-owner-note',
+            html: '<div class="alert alert-light border small mb-0"><i class="bi bi-buildings me-1"></i>Owners always have access to every company.</div>' }
         ];
+      },
+      formReady: function ($form) {
+        function sync() {
+          var role = DB.get('roles', $('#f_roleId').val());
+          var owner = !!(role && role.code === 'OWNER');
+          $('.js-access').toggleClass('d-none', owner);
+          $('.js-owner-note').toggleClass('d-none', !owner);
+          $('.js-access-list').toggleClass('d-none', owner || $('[name=companyAccess]:checked').val() !== 'selected');
+        }
+        $form.on('change', '#f_roleId, [name=companyAccess]', sync);
+        sync();
       },
       rules: function () {
         return {
@@ -346,6 +381,11 @@
             var id = currentId();
             if (v === 'Inactive' && id && id === (PP.Auth.user() || {}).id) return 'You cannot deactivate your own account.';
             return true;
+          } } },
+          companyAccess: { custom: { fn: function (v) {
+            var role = DB.get('roles', $('#f_roleId').val());
+            if ((role && role.code === 'OWNER') || v !== 'selected') return true;
+            return $('[name=companyIds]:checked').length ? true : 'Tick at least one company.';
           } } },
           roleId: { custom: { fn: function (v) {
             var id = currentId();
@@ -368,13 +408,18 @@
           { label: 'Employee', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>'; } },
           { label: 'Username', render: function (r) { return '<code>' + PP.esc(r.username) + '</code>'; } },
           { label: 'Role', render: function (r) { var ro = DB.get('roles', r.roleId); return ro ? PP.esc(ro.name) : '—'; } },
+          { label: 'Company access', render: function (r) { return '<span class="small">' + PP.esc(PP.Auth.companyAccessText(r)) + '</span>'; } },
           { label: 'Phone', render: function (r) { return '<span class="pp-num">' + PP.esc(r.phone) + '</span>'; } },
           { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
         ];
       },
-      toForm: function (r) { return $.extend({}, r, { password: '', password2: '' }); },
+      toForm: function (r) { return $.extend({}, r, { password: '', password2: '', companyAccess: r.companyAccess || 'all', companyIds: r.companyIds || [] }); },
       toRecord: function (d, existing) {
-        var rec = { name: d.name, phone: d.phone, username: d.username.toLowerCase(), roleId: d.roleId, status: d.status };
+        var role = DB.get('roles', d.roleId);
+        var owner = !!(role && role.code === 'OWNER');
+        var ids = $('[name=companyIds]:checked').map(function () { return this.value; }).get();
+        var rec = { name: d.name, phone: d.phone, username: d.username.toLowerCase(), roleId: d.roleId, status: d.status,
+          companyAccess: owner ? 'all' : d.companyAccess, companyIds: owner || d.companyAccess !== 'selected' ? [] : ids };
         if (d.password) rec.password = d.password;
         else if (!existing) rec.password = '';
         return rec;
@@ -387,7 +432,7 @@
       viewRows: function (r) {
         var ro = DB.get('roles', r.roleId);
         return [['Employee Name', PP.esc(r.name)], ['Phone', PP.esc(r.phone)], ['Username', '<code>' + PP.esc(r.username) + '</code>'],
-          ['Password', '<span class="text-muted">Hidden</span>'], ['Role', ro ? PP.esc(ro.name) : '—'], ['Status', PP.statusBadge(r.status)],
+          ['Password', '<span class="text-muted">Hidden</span>'], ['Role', ro ? PP.esc(ro.name) : '—'], ['Company access', PP.esc(PP.Auth.companyAccessText(r))], ['Status', PP.statusBadge(r.status)],
           ['Slips created', slipsUsing('createdBy', r.id)]];
       }
     }
@@ -493,9 +538,8 @@
       if (!PP.Auth.check(cfg.perm, 'change status')) return;
       var next = rec.status === 'Active' ? 'Inactive' : 'Active';
       if (cfg.coll === 'employees' && next === 'Inactive' && rec.id === PP.Auth.user().id) { PP.toast('You cannot deactivate your own account.', 'danger'); return; }
-      if (cfg.coll === 'companies' && next === 'Active' && rec.isOwn) {
-        var other = DB.where('companies', function (c) { return c.isOwn && c.status === 'Active' && c.id !== rec.id; })[0];
-        if (other) { PP.toast('"' + other.name + '" is already the active own company.', 'danger'); return; }
+      if (cfg.coll === 'companies' && next === 'Inactive' && rec.id === PP.Company.id()) {
+        PP.toast('You are working in this company. Switch to another company at the top first.', 'danger'); return;
       }
       if (cfg.coll === 'employees' && next === 'Inactive') {
         var ro = DB.get('roles', rec.roleId);

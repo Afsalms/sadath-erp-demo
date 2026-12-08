@@ -100,12 +100,26 @@ PP.pages = PP.pages || {};
       '<a class="btn btn-primary btn-sm d-none d-sm-inline-flex align-items-center gap-1" href="' + PP.url('weighbridge/slip-form.html') + '"><i class="bi bi-plus-lg"></i> New slip</a>' : '';
     return '<header class="pp-topbar">' +
       '<button class="btn pp-icon-btn" type="button" data-pp-toggle aria-label="Toggle menu" aria-controls="ppSidebar"><i class="bi bi-list"></i></button>' +
-      '<div class="pp-topbar-date d-none d-md-block"><i class="bi bi-calendar3 me-1"></i>' + PP.fmt.date(PP.today()) + ' · FY ' + PP.financialYear() + '</div>' +
+      companySwitcher() +
+      '<div class="pp-topbar-date d-none d-xl-block"><i class="bi bi-calendar3 me-1"></i>' + PP.fmt.date(PP.today()) + ' · FY ' + PP.financialYear() + '</div>' +
       '<div class="ms-auto d-flex align-items-center gap-2">' + quick +
       '<div class="dropdown"><button class="btn pp-user-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">' +
       '<span class="pp-avatar">' + PP.esc(initials) + '</span><span class="d-none d-md-inline text-start lh-sm"><span class="d-block fw-semibold small">' + PP.esc(user.name) + '</span>' +
       '<span class="d-block text-muted" style="font-size:.72rem">' + PP.esc(role.name) + '</span></span><i class="bi bi-chevron-down small"></i></button>' +
       '<ul class="dropdown-menu dropdown-menu-end shadow-sm">' + menu + '</ul></div></div></header>';
+  }
+
+  /** Company selector: every screen shows the books of the selected own company. */
+  function companySwitcher() {
+    var list = PP.Company.list(), cur = PP.Company.id();
+    if (!list.length) return '';
+    var current = PP.Company.current();
+    if (list.length === 1) {
+      return '<div class="pp-co-single" title="Company"><i class="bi bi-building"></i><span>' + PP.esc(current.name) + '</span></div>';
+    }
+    return '<div class="pp-co-switch"><label class="visually-hidden" for="ppCompany">Company</label><i class="bi bi-building" aria-hidden="true"></i>' +
+      '<select class="form-select form-select-sm" id="ppCompany" title="Switch company — every screen changes to this company\'s books">' +
+      list.map(function (c) { return '<option value="' + c.id + '"' + (c.id === cur ? ' selected' : '') + '>' + PP.esc(c.name) + '</option>'; }).join('') + '</select></div>';
   }
 
   function buildShell() {
@@ -132,6 +146,16 @@ PP.pages = PP.pages || {};
       }
     });
     $(document).on('click', '[data-pp-close]', function () { $('body').removeClass('pp-drawer-open'); });
+    $(document).on('change', '#ppCompany', function () {
+      var id = $(this).val(), co = PP.DB.get('companies', id);
+      PP.Company.select(id);
+      // a record open on screen belongs to the previous company, so go back to the list
+      var q = new URLSearchParams(location.search);
+      var keep = ['tab'].filter(function (k) { return q.get(k); }).map(function (k) { return k + '=' + encodeURIComponent(q.get(k)); }).join('&');
+      PP.flash('Switched to ' + (co ? co.name : 'company') + '. All screens now show its books.', 'info');
+      var path = location.pathname.replace(/slip-details\.html$/, 'slips.html');
+      location.href = path + (keep ? '?' + keep : '');
+    });
     $(document).on('click', '[data-pp-group]', function () {
       var $b = $(this), open = $b.attr('aria-expanded') !== 'true';
       $b.attr('aria-expanded', open);

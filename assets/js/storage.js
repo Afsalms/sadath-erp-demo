@@ -13,7 +13,7 @@ window.PP = window.PP || {};
   'use strict';
 
   var NS = 'pp_';
-  var DATA_VERSION = 5; // bump to force a re-seed after structural changes
+  var DATA_VERSION = 7; // bump to force a re-seed after structural changes
 
   /* ---------- helpers ---------- */
   PP.uid = function (prefix) {
@@ -32,51 +32,148 @@ window.PP = window.PP || {};
     localStorage.setItem(NS + key, JSON.stringify(value));
   }
 
+  /* ---------- multi-company scoping ----------
+     Masters (parties, vehicles, categories, companies, employees …) are
+     shared by every own company. Transactions and company-owned records
+     carry `books` (the own company's id) and are only visible while that company is
+     selected in the top bar. Each party keeps a separate opening balance
+     per company (party.openings[companyId]). */
+  var SCOPED = { slips: 1, ledger: 1, stock: 1, stockAdjustments: 1, payments: 1, receipts: 1, incomeExpenses: 1, labourEntries: 1, banks: 1, labours: 1 };
+  var SCOPED_SETTINGS = { cashOpening: 1, cashOpeningDate: 1 };
+  var OPENING_FIELDS = ['openingBalance', 'openingType', 'openingDate'];
+  var override = null;
+
+  PP.Company = {
+    /** Every active own company, in name order. */
+    all: function () {
+      return read('companies', []).filter(function (c) { return c.isOwn && c.status === 'Active'; })
+        .sort(function (a, b) { return a.name.localeCompare(b.name); });
+    },
+    /** Active own companies the signed-in employee may open. */
+    list: function () {
+      return PP.Company.all().filter(function (c) { return !PP.Auth || PP.Auth.hasCompany(c.id); });
+    },
+    id: function () {
+      if (override) return override;
+      var list = PP.Company.list();
+      var saved = localStorage.getItem('pp_company');
+      if (saved && list.some(function (c) { return c.id === saved; })) return saved;
+      return list.length ? list[0].id : null;
+    },
+    current: function () {
+      var id = PP.Company.id();
+      return read('companies', []).filter(function (c) { return c.id === id; })[0] || {};
+    },
+    select: function (id) { localStorage.setItem('pp_company', id); },
+    /** Run fn with another company selected (used by sample data). */
+    use: function (id, fn) { var prev = override; override = id; try { return fn(); } finally { override = prev; } },
+    isScoped: function (coll) { return !!SCOPED[coll]; }
+  };
+
+  function cid() { return PP.Company.id(); }
+  function fyStartToday() { return '20' + PP.financialYear().slice(0, 2) + '-04-01'; }
+
+  /** Party as seen by the selected company: its opening balance is that company's. */
+  function overlayParty(p) {
+    var op = (p.openings || {})[cid()];
+    var o = Object.assign({}, p);
+    o.openingBalance = op ? op.openingBalance : 0;
+    o.openingType = op ? op.openingType : (p.type === 'Customer' ? 'Receivable' : 'Payable');
+    o.openingDate = op ? op.openingDate : fyStartToday();
+    return o;
+  }
+  /** Move flat opening fields into party.openings[selected company]. */
+  function storeParty(target, src) {
+    var has = OPENING_FIELDS.some(function (f) { return Object.prototype.hasOwnProperty.call(src, f); });
+    var out = Object.assign({}, target, src);
+    OPENING_FIELDS.forEach(function (f) { delete out[f]; });
+    out.openings = Object.assign({}, target.openings || {});
+    if (has) {
+      var prev = out.openings[cid()] || {};
+      out.openings[cid()] = {
+        openingBalance: src.openingBalance !== undefined ? Number(src.openingBalance) || 0 : prev.openingBalance || 0,
+        openingType: src.openingType || prev.openingType || 'Payable',
+        openingDate: src.openingDate || prev.openingDate || fyStartToday()
+      };
+    }
+    return out;
+  }
+  function inScope(coll, r) { return !SCOPED[coll] || r.books === cid(); }
+
   /* ---------- generic collection API ---------- */
   var DB = {
-    all: function (coll) { return read(coll, []); },
-    saveAll: function (coll, rows) { write(coll, rows); },
+    /** Every row of a collection, ignoring the company filter. */
+    raw: function (coll) { return read(coll, []); },
+    all: function (coll) {
+      var rows = read(coll, []);
+      if (SCOPED[coll]) { var c = cid(); rows = rows.filter(function (r) { return r.books === c; }); }
+      if (coll === 'parties') rows = rows.map(overlayParty);
+      return rows;
+    },
+    /** Replace the selected company's rows (other companies' rows are kept). */
+    saveAll: function (coll, rows) {
+      if (SCOPED[coll]) {
+        var c = cid();
+        var others = read(coll, []).filter(function (r) { return r.books !== c; });
+        rows.forEach(function (r) { r.books = r.books || c; });
+        write(coll, others.concat(rows));
+      } else if (coll === 'parties') {
+        write(coll, rows.map(function (r) { return storeParty({}, r); }));
+      } else {
+        write(coll, rows);
+      }
+    },
     get: function (coll, id) {
       if (!id) return null;
       var rows = read(coll, []);
-      for (var i = 0; i < rows.length; i++) if (rows[i].id === id) return rows[i];
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].id === id) {
+          if (!inScope(coll, rows[i])) return null;
+          return coll === 'parties' ? overlayParty(rows[i]) : rows[i];
+        }
+      }
       return null;
     },
-    where: function (coll, fn) { return read(coll, []).filter(fn); },
+    where: function (coll, fn) { return DB.all(coll).filter(fn); },
     insert: function (coll, rec) {
       var rows = read(coll, []);
       rec.id = rec.id || PP.uid(coll.slice(0, 3));
       rec.createdAt = rec.createdAt || new Date().toISOString();
-      rows.push(rec);
+      if (SCOPED[coll]) rec.books = rec.books || cid();
+      var stored = coll === 'parties' ? storeParty({}, rec) : rec;
+      rows.push(stored);
       write(coll, rows);
-      return rec;
+      return coll === 'parties' ? overlayParty(stored) : rec;
     },
     update: function (coll, id, patch) {
       var rows = read(coll, []);
       for (var i = 0; i < rows.length; i++) {
-        if (rows[i].id === id) {
-          rows[i] = Object.assign({}, rows[i], patch, { id: id, updatedAt: new Date().toISOString() });
+        if (rows[i].id === id && inScope(coll, rows[i])) {
+          var meta = { id: id, updatedAt: new Date().toISOString() };
+          if (coll === 'parties') rows[i] = storeParty(rows[i], Object.assign({}, patch, meta));
+          else rows[i] = Object.assign({}, rows[i], patch, meta, SCOPED[coll] ? { books: rows[i].books } : {});
           write(coll, rows);
-          return rows[i];
+          return coll === 'parties' ? overlayParty(rows[i]) : rows[i];
         }
       }
       return null;
     },
     remove: function (coll, id) {
-      write(coll, read(coll, []).filter(function (r) { return r.id !== id; }));
+      write(coll, read(coll, []).filter(function (r) { return !(r.id === id && inScope(coll, r)); }));
     },
     setting: function (key, fallback) {
       var s = read('settings', {});
-      return Object.prototype.hasOwnProperty.call(s, key) ? s[key] : fallback;
+      var k = SCOPED_SETTINGS[key] ? key + '@' + cid() : key;
+      return Object.prototype.hasOwnProperty.call(s, k) ? s[k] : fallback;
     },
     setSetting: function (key, value) {
       var s = read('settings', {});
-      s[key] = value;
+      s[SCOPED_SETTINGS[key] ? key + '@' + cid() : key] = value;
       write('settings', s);
     },
     clearAll: function () {
       Object.keys(localStorage).forEach(function (k) {
-        if (k.indexOf(NS) === 0 && k !== 'pp_session' && k !== 'pp_sidebar' && k !== 'pp_nav_groups') localStorage.removeItem(k);
+        if (k.indexOf(NS) === 0 && ['pp_session', 'pp_sidebar', 'pp_nav_groups', 'pp_company'].indexOf(k) === -1) localStorage.removeItem(k);
       });
     }
   };
@@ -100,14 +197,14 @@ window.PP = window.PP || {};
   PP.nextNumber = function (prefix, date, coll, field) {
     var fy = PP.financialYear(date);
     var counters = read('counters', {});
-    var key = prefix + '/' + fy;
+    var key = (cid() || '') + ':' + prefix + '/' + fy;
     var n = counters[key] || 0;
     var existing = {};
     DB.all(coll).forEach(function (r) { existing[r[field]] = true; });
-    var num;
+    var num, code = companyCode();
     do {
       n += 1;
-      num = prefix + '/' + fy + '/' + String(n).padStart(4, '0');
+      num = code + prefix + '/' + fy + '/' + String(n).padStart(4, '0');
     } while (existing[num]);
     counters[key] = n;
     write('counters', counters);
@@ -116,9 +213,11 @@ window.PP = window.PP || {};
   /** Preview the next number without consuming it. */
   PP.peekNumber = function (prefix, date) {
     var fy = PP.financialYear(date);
-    var n = (read('counters', {})[prefix + '/' + fy] || 0) + 1;
-    return prefix + '/' + fy + '/' + String(n).padStart(4, '0');
+    var n = (read('counters', {})[(cid() || '') + ':' + prefix + '/' + fy] || 0) + 1;
+    return companyCode() + prefix + '/' + fy + '/' + String(n).padStart(4, '0');
   };
+  /** Each own company's document code goes in front of its numbers, e.g. PPL/WB/26-27/0001. */
+  function companyCode() { var c = PP.Company.current(); return c && c.code ? c.code + '/' : ''; }
 
   /* ---------- IndexedDB image store ----------
      Slip photos are stored as Blobs in IndexedDB (not Base64 in

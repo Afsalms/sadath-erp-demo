@@ -51,9 +51,28 @@ assets/js/
 
 Each page is a small HTML shell. Its `<body>` sets `data-page`, `data-perm` and `data-nav`, and `app.js` uses these to build the layout, check the permission and start the right module. Add, edit and view screens are separate pages selected by query string (`?action=new`, `?action=edit&id=…`, `?id=…`). No modals are used.
 
+## Multiple own companies
+
+Mark any number of companies as **Own** in Company Master. A company selector in the top bar switches the whole app to that company's books, and every screen, report and print header follows the selected company.
+
+- **Kept separately per company:**
+  - weighing slips and slip numbers
+  - ledger and day book
+  - payments, receipts, income, expenses and wages
+  - banks and cash in hand
+  - labours
+  - stock and stock adjustments
+  - GSTIN, P&L, GST and outstanding reports
+- **Shared by all companies:** parties, vehicles, unions, categories, GST rates, departments, supplier and customer categories, employees and roles.
+- **Party opening balances:** each party has a separate opening balance per company, stored in `party.openings[companyId]`. The party form edits the opening for the company that is selected.
+- **Purchases between companies:** a slip is a purchase only when the load is for the selected company. A load for a sister own company is a weighment only in the current books.
+- **Company access:** each employee has either **All companies** (which includes own companies added later) or **Selected companies** (tick boxes in Employee Master). Owners always see every company. The top-bar switcher only lists the companies an employee may open. Someone with one company sees its name and no dropdown. Login is refused if no company is assigned.
+- **Separate numbers:** each own company has a **document code** (e.g. PPL, PVB) that goes in front of every number it issues, such as PPL/WB/26-27/0001 and PVB/PAY/26-27/0003. Counters run separately per company.
+- **How it's stored:** scoped records carry `books` = the own company id. `PP.DB` filters by it automatically, and `PP.Company.use(id, fn)` runs code against another company. In the Django build this becomes a `company` foreign key on those models.
+
 ## Business rules implemented
 
-- **Own company:** only one active own-company record is allowed, and this is enforced in the form and in the status toggle.
+- **Own companies:** any number can be active. The company you are working in can't be deactivated, and at least one own company must stay active.
 - **Purchase scenarios:** Own company + Wood, Waste or Unsize. The extra fields appear and disappear as the company or category changes.
   - Wood: `(Net − Deduction) × Rate − Union − Tea`
   - Waste / Unsize: `Net × Rate`
