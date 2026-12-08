@@ -95,3 +95,8 @@
 
   PP.normaliseVehicle = function (s) { return String(s || '').toUpperCase().replace(/[\s-]/g, ''); };
 })(jQuery, window.PP);
+
+/* GSTIN: 2-digit state + PAN (5 letters, 4 digits, 1 letter) + entity + Z + check char */
+jQuery.validator.addMethod('gstin', function (v, el) {
+  return this.optional(el) || /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v.toUpperCase().trim());
+}, 'Enter a valid 15-character GSTIN, e.g. 32AAACP1234F1Z5.');

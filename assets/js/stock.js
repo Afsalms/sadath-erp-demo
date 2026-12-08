@@ -61,7 +61,7 @@ PP.pages = PP.pages || {};
         if (qty > 0) rows.push({
           date: slip.date, ts: slip.createdAt, ref: slip.slipNo, kind: 'SLIP',
           categoryId: slip.categoryId, subcategoryId: slip.subcategoryId || null, key: Stock.key(slip.categoryId, slip.subcategoryId),
-          qtyIn: qty, qtyOut: 0, partyId: slip.partyId,
+          qtyIn: qty, qtyOut: 0, partyId: slip.partyId, value: PP.round2(slip.netRate || 0),
           description: 'Purchase from ' + ((DB.get('parties', slip.partyId) || {}).name || 'party') + ' · ' + (veh.number || '') +
             (slip.scenario === 'WOOD' && Number(slip.deduction) ? ' · net ' + PP.fmt.kg(slip.net) + ' − ' + PP.fmt.kg(slip.deduction) + ' deduction' : '')
         });
@@ -73,7 +73,7 @@ PP.pages = PP.pages || {};
       Stock.post('adjustment', a.id, [{
         date: a.date, ts: a.date + 'T' + (a.createdAt || '').slice(11, 19), ref: a.number, kind: isIn ? 'ADJ_IN' : 'ADJ_OUT',
         categoryId: a.categoryId, subcategoryId: a.subcategoryId || null, key: Stock.key(a.categoryId, a.subcategoryId),
-        qtyIn: isIn ? a.qty : 0, qtyOut: isIn ? 0 : a.qty, partyId: null,
+        qtyIn: isIn ? a.qty : 0, qtyOut: isIn ? 0 : a.qty, partyId: null, value: isIn ? PP.round2(a.qty * (Number(a.rate) || 0)) : 0,
         description: a.reason + (a.remarks ? ' · ' + a.remarks : '')
       }]);
     },
@@ -85,6 +85,19 @@ PP.pages = PP.pages || {};
         if (excludeSource && m.sourceId === excludeSource) return s;
         return s + m.qtyIn - m.qtyOut;
       }, 0);
+    },
+    /** Weighted average cost (₹/kg) of every priced stock-in for an item (purchase value excl. GST). */
+    avgCost: function (key) {
+      var q = 0, v = 0;
+      DB.all('stock').forEach(function (m) { if (m.key === key && m.qtyIn && m.value > 0) { q += m.qtyIn; v += m.value; } });
+      return q ? v / q : 0;
+    },
+    value: function (key) { return PP.round2(Math.max(0, Stock.balance(key)) * Stock.avgCost(key)); },
+    categoryValue: function (catId) {
+      return PP.round2(Stock.items().filter(function (i) { return i.categoryId === catId; }).reduce(function (s, i) { return s + Stock.value(i.key); }, 0));
+    },
+    totalValue: function () {
+      return PP.round2(Stock.items().reduce(function (s, i) { return s + Stock.value(i.key); }, 0));
     },
     categoryBalance: function (catId) {
       return DB.all('stock').reduce(function (s, m) { return m.categoryId === catId ? s + m.qtyIn - m.qtyOut : s; }, 0);
@@ -188,8 +201,8 @@ PP.pages = PP.pages || {};
       $p.on('input change', '.pp-toolbar input, .pp-toolbar select', function () { self.render(cats); });
       $('#printBtn').on('click', function () { window.print(); });
       $('#csvBtn').on('click', function () {
-        PP.downloadCsv('stock-summary-' + PP.today() + '.csv', ['Category', 'Item', 'Opening kg', 'In kg', 'Out kg', 'Closing kg'],
-          self.rows.map(function (r) { return [(DB.get('categories', r.i.categoryId) || {}).name, r.i.label, r.open, r.inQ, r.outQ, r.close]; }));
+        PP.downloadCsv('stock-summary-' + PP.today() + '.csv', ['Category', 'Item', 'Opening kg', 'In kg', 'Out kg', 'Closing kg', 'Avg rate', 'Value'],
+          self.rows.map(function (r) { return [(DB.get('categories', r.i.categoryId) || {}).name, r.i.label, r.open, r.inQ, r.outQ, r.close, PP.round2(r.rate), r.value]; }));
       });
       this.render(cats);
     },
@@ -204,7 +217,8 @@ PP.pages = PP.pages || {};
           if (from && m.date < from) { open += m.qtyIn - m.qtyOut; return; }
           inQ += m.qtyIn; outQ += m.qtyOut; last = m.date;
         });
-        return { i: i, open: open, inQ: inQ, outQ: outQ, close: open + inQ - outQ, last: last };
+        var rate = Stock.avgCost(i.key), close = open + inQ - outQ;
+        return { i: i, open: open, inQ: inQ, outQ: outQ, close: close, last: last, rate: rate, value: PP.round2(Math.max(0, close) * rate) };
       }).filter(function (r) { return show !== 'stock' || r.open || r.inQ || r.outQ || r.close; });
       this.rows = rows;
 
@@ -212,25 +226,27 @@ PP.pages = PP.pages || {};
         var bal = Stock.categoryBalance(c.id);
         var todayIn = moves.filter(function (m) { return m.categoryId === c.id && m.date === PP.today(); }).reduce(function (s, m) { return s + m.qtyIn; }, 0);
         return '<div class="col-sm-4"><div class="card pp-card h-100"><div class="pp-stat"><span class="pp-stat-icon"><i class="bi bi-box-seam"></i></span><div class="min-w-0">' +
-          '<div class="pp-stat-label">' + PP.esc(c.name) + ' in stock</div><div class="pp-stat-value">' + PP.fmt.kg(bal) + '</div><div class="pp-stat-sub">' + t(bal) + ' · today +' + PP.fmt.kg(todayIn) + '</div></div></div></div></div>';
+          '<div class="pp-stat-label">' + PP.esc(c.name) + ' in stock</div><div class="pp-stat-value">' + PP.fmt.kg(bal) + '</div><div class="pp-stat-sub">Value <b>' + PP.fmt.money(Stock.categoryValue(c.id)) + '</b> · ' + t(bal) + ' · today +' + PP.fmt.kg(todayIn) + '</div></div></div></div></div>';
       }).join(''));
       $('#printHead').html(printHeader('Stock Summary', period(from, to)));
 
       if (!rows.length) { $('#tbl').html(PP.emptyHtml({ icon: 'box-seam', title: 'No stock items match', text: 'Change the filters.' })); return; }
-      var tot = { open: 0, inQ: 0, outQ: 0, close: 0 };
-      rows.forEach(function (r) { tot.open += r.open; tot.inQ += r.inQ; tot.outQ += r.outQ; tot.close += r.close; });
+      var tot = { open: 0, inQ: 0, outQ: 0, close: 0, value: 0 };
+      rows.forEach(function (r) { tot.open += r.open; tot.inQ += r.inQ; tot.outQ += r.outQ; tot.close += r.close; tot.value += r.value; });
       var qs = (from ? '&from=' + from : '') + (to ? '&to=' + to : '');
-      $('#tbl').html('<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Item</th><th class="text-end">Opening (kg)</th><th class="text-end">In (kg)</th><th class="text-end">Out (kg)</th><th class="text-end">Closing (kg)</th><th>Last movement</th><th></th></tr></thead><tbody>' +
+      $('#tbl').html('<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Item</th><th class="text-end">Opening (kg)</th><th class="text-end">In (kg)</th><th class="text-end">Out (kg)</th><th class="text-end">Closing (kg)</th><th class="text-end">Avg rate</th><th class="text-end">Value</th><th>Last movement</th><th></th></tr></thead><tbody>' +
         rows.map(function (r) {
           return '<tr class="' + (r.close || r.inQ || r.outQ ? '' : 'row-void') + '"><td class="td-primary"><a class="fw-semibold" href="stock-movement.html?item=' + encodeURIComponent(r.i.key) + qs + '">' + PP.esc(r.i.label) + '</a>' + (r.i.active ? '' : ' <span class="badge text-bg-secondary pp-badge">Inactive</span>') + '</td>' +
             '<td class="text-end pp-num" data-label="Opening">' + PP.fmt.num(r.open) + '</td><td class="text-end pp-num pp-amount-cr" data-label="In">' + (r.inQ ? '+' + PP.fmt.num(r.inQ) : '0') + '</td>' +
             '<td class="text-end pp-num pp-amount-dr" data-label="Out">' + (r.outQ ? '−' + PP.fmt.num(r.outQ) : '0') + '</td>' +
             '<td class="text-end pp-num fw-semibold" data-label="Closing">' + PP.fmt.num(r.close) + '<div class="small text-muted fw-normal">' + t(r.close) + '</div></td>' +
+            '<td class="text-end pp-num" data-label="Avg rate">' + (r.rate ? PP.fmt.money(r.rate) + '<span class="small text-muted">/kg</span>' : '<span class="text-muted">—</span>') + '</td>' +
+            '<td class="text-end pp-num fw-semibold" data-label="Value">' + PP.fmt.money(r.value) + '</td>' +
             '<td data-label="Last movement">' + (r.last ? PP.fmt.date(r.last) : '<span class="text-muted">—</span>') + '</td>' +
             '<td class="td-actions"><a class="btn btn-sm btn-light" href="stock-movement.html?item=' + encodeURIComponent(r.i.key) + qs + '"><i class="bi bi-arrow-left-right"></i> Movement</a></td></tr>';
         }).join('') + '</tbody><tfoot><tr><td class="td-primary">Total</td><td class="text-end pp-num" data-label="Opening">' + PP.fmt.num(tot.open) + '</td><td class="text-end pp-num" data-label="In">' + PP.fmt.num(tot.inQ) + '</td>' +
-        '<td class="text-end pp-num" data-label="Out">' + PP.fmt.num(tot.outQ) + '</td><td class="text-end pp-num" data-label="Closing">' + PP.fmt.num(tot.close) + '</td><td colspan="2"></td></tr></tfoot></table></div>' +
-        '<div class="pp-table-count">' + (from || to ? 'Opening = stock before ' + (from ? PP.fmt.date(from) : 'the period') + '. ' : '') + 'Wood is counted at accepted weight (net − deduction).</div>');
+        '<td class="text-end pp-num" data-label="Out">' + PP.fmt.num(tot.outQ) + '</td><td class="text-end pp-num" data-label="Closing">' + PP.fmt.num(tot.close) + '</td><td></td><td class="text-end pp-num" data-label="Value">' + PP.fmt.money(tot.value) + '</td><td colspan="2"></td></tr></tfoot></table></div>' +
+        '<div class="pp-table-count">' + (from || to ? 'Opening = stock before ' + (from ? PP.fmt.date(from) : 'the period') + '. ' : '') + 'Wood is counted at accepted weight (net − deduction). Value = closing kg × weighted average purchase rate (excl. GST).</div>');
     }
   };
 
@@ -333,6 +349,7 @@ PP.pages = PP.pages || {};
         '<div class="col-12 pp-field" data-field="item"><label class="form-label" for="f_item">Item <span class="text-danger" aria-hidden="true">*</span></label><select class="form-select" id="f_item" name="item" required><option value="">Select item…</option>' + itemOptions(key, true) + '</select></div>' +
         PP.field({ name: 'qty', label: 'Quantity', type: 'number', required: true, col: 'col-sm-6', min: 0, step: '1', placeholder: '0', attrs: ' inputmode="numeric"', help: 'Kilograms' }, r.qty) +
         PP.field({ name: 'reason', label: 'Reason', type: 'select', required: true, col: 'col-sm-6', options: [] }) +
+        PP.field({ name: 'rate', label: 'Rate (₹ per kg)', type: 'number', col: 'col-sm-6 js-rate', min: 0, step: '0.01', placeholder: '0.00', help: 'Used to value the stock. Leave blank to use the current average rate.' }, r.rate || '') +
         PP.field({ name: 'remarks', label: 'Remarks', type: 'textarea', col: 'col-12', placeholder: 'e.g. Issued to peeling line 2' }, r.remarks) +
         '</div></div></div></div><div class="col-lg-4"><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-box-seam"></i></span><h2>Stock check</h2></div><div class="card-body" id="stockCheck"></div></div></div></div>' +
         '<div class="pp-form-actions"><a class="btn btn-light" href="' + (rec ? '?view=' + rec.id : '?') + '">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save adjustment</button></div></form>');
@@ -351,11 +368,13 @@ PP.pages = PP.pages || {};
           '<dt>This adjustment</dt><dd class="text-end pp-num ' + (dir === 'In' ? 'pp-amount-cr' : 'pp-amount-dr') + '">' + (dir === 'In' ? '+' : '−') + PP.fmt.kg(q) + '</dd>' +
           '<dt class="fw-bold text-body">Stock after</dt><dd class="text-end pp-num fw-bold ' + (after < 0 ? 'text-danger' : '') + '">' + PP.fmt.kg(after) + '</dd></dl>');
       }
-      fillReasons(); check();
-      $('#adjForm').on('change', '[name=direction]', function () { fillReasons(); check(); if ($('#f_qty').val()) $('#adjForm').validate().element('#f_qty'); });
+      function syncRate() { $('.js-rate').toggleClass('d-none', $('[name=direction]:checked').val() !== 'In'); }
+      fillReasons(); check(); syncRate();
+      $('#adjForm').on('change', '[name=direction]', function () { fillReasons(); check(); syncRate(); if ($('#f_qty').val()) $('#adjForm').validate().element('#f_qty'); });
       $('#adjForm').on('change input', '#f_item, #f_qty', check);
       $('#adjForm').validate({
         rules: {
+          rate: { number: true, nonNegative: true },
           qty: { required: true, number: true, positive: true, custom: { fn: function (v) {
             if ($('[name=direction]:checked').val() !== 'Out') return true;
             var av = available();
@@ -367,7 +386,8 @@ PP.pages = PP.pages || {};
           if (!PP.Auth.check('stock.manage', 'record stock adjustments')) return false;
           var d = PP.formData($('#adjForm'));
           var k = Stock.parseKey(d.item);
-          var out = { date: d.date, direction: d.direction, categoryId: k.categoryId, subcategoryId: k.subcategoryId, qty: Math.round(Number(d.qty)), reason: d.reason, remarks: d.remarks };
+          var out = { date: d.date, direction: d.direction, categoryId: k.categoryId, subcategoryId: k.subcategoryId, qty: Math.round(Number(d.qty)), reason: d.reason, remarks: d.remarks,
+            rate: d.direction === 'In' ? (Number(d.rate) || PP.round2(Stock.avgCost(d.item))) : 0 };
           var saved = rec ? DB.update('stockAdjustments', rec.id, out)
             : DB.insert('stockAdjustments', $.extend(out, { number: PP.nextNumber('STK', d.date, 'stockAdjustments', 'number'), createdBy: PP.Auth.user().id, createdByName: PP.Auth.user().name }));
           Stock.postAdjustment(saved);

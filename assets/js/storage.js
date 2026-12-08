@@ -13,7 +13,7 @@ window.PP = window.PP || {};
   'use strict';
 
   var NS = 'pp_';
-  var DATA_VERSION = 3; // bump to force a re-seed after structural changes
+  var DATA_VERSION = 5; // bump to force a re-seed after structural changes
 
   /* ---------- helpers ---------- */
   PP.uid = function (prefix) {
@@ -76,7 +76,7 @@ window.PP = window.PP || {};
     },
     clearAll: function () {
       Object.keys(localStorage).forEach(function (k) {
-        if (k.indexOf(NS) === 0 && k !== 'pp_session' && k !== 'pp_sidebar') localStorage.removeItem(k);
+        if (k.indexOf(NS) === 0 && k !== 'pp_session' && k !== 'pp_sidebar' && k !== 'pp_nav_groups') localStorage.removeItem(k);
       });
     }
   };

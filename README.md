@@ -39,7 +39,8 @@ assets/js/
   common.js           Formatting (INR, kg, dates), toasts, table→card component, form fields, CSV
   validation.js       jQuery Validation defaults + rules (phone, vehicle no., IFSC, unique, custom)
   ledger.js           Accounting engine shared by every module
-  stock.js            Stock engine + Stock Summary / Stock Movement / Stock Adjustment screens
+  stock.js            Stock engine + Stock Summary / Stock Movement / Stock Adjustment screens (with average-cost valuation)
+  reports.js          Payables & Receivables, Profit & Loss (with chart), GST Summary
   seed.js             Realistic sample data (dates relative to today)
   app.js              Shell: sidebar, top bar, guard, page bootstrap
   masters.js          Config-driven master screens + categories + roles
@@ -61,6 +62,17 @@ Each page is a small HTML shell. Its `<body>` sets `data-page`, `data-perm` and 
 - **Ledger traceability:** each ledger row stores `sourceType` + `sourceId`. Editing a slip replaces its rows, so nothing is duplicated. Deleting a slip marks it **Void** and keeps its number, so numbering has no gaps, and it removes the slip's ledger rows. The delete screen shows exactly what will be reversed.
 - **Stock:** saving an own-company Wood, Unsize or Waste slip adds stock for that category and subcategory. Wood counts its accepted weight (net − deduction); Waste and Unsize count net weight. Editing the slip replaces its stock entry, and deleting it or switching it to an external company removes the entry.
 - **Stock adjustments:** these record opening stock, issues to production, sales, wastage and physical-count corrections. A stock-out cannot exceed the stock available. Stock Movement shows a running balance per item, and both stock screens can be printed or exported as CSV.
+- **Labour:** Labour Master (department, opening balance as Advance or Wages due) with a statement page. Wages entries record wages earned, advance recovered and amount paid now. Advance entries give money ahead, and Pay pending wages settles wages left due. All of these post to the day book and the labour's statement.
+- **GST Rates master:** every GST dropdown (purchase slips, weighbridge charge rate, income/expense, category defaults) lists the active rates from Masters → GST Rates. Each rate has a name, %, HSN/SAC codes and a description. Once a rate has been used, its % is locked and it can only be made inactive; saved entries keep their original rate.
+- **Party categories:** suppliers have a Supplier Category (Veneer, Wood, Face) and customers a Customer Category (Plywood, Waste). The Payables & Receivables report can be filtered by either.
+- **GST:**
+  - The own company's GSTIN turns GST on.
+  - Weighbridge charges are entered GST-inclusive, at 18% by default.
+  - Purchase slips default to the category's GST % when the supplier has a GSTIN, and the party payable includes that GST.
+  - Manual income and expense entries take a GST % on top of the amount.
+  - The GST Summary splits tax into CGST + SGST, or IGST when the party is in another state (by GSTIN state code).
+  - Profit & Loss uses amounts excluding GST.
+- **Dashboard net balance:** cash + bank + receivables + labour advances + stock value − payables − wages due − net GST payable.
 - **No duplicate weighbridge income:** *Income From Weighbridge* cannot be chosen for a manual income entry.
 - **Bank account required:** a bank account is required for Bank Transfer, UPI and Cheque. A cheque also needs its cheque number.
 - **Permissions:** permissions are checked on page load and again when each action runs, not only by hiding menus. The Owner can edit the Admin and Weighbridge User permissions in Role Management.
@@ -72,7 +84,7 @@ Each page is a small HTML shell. Its `<body>` sets `data-page`, `data-perm` and 
 
 ## Moving to Django + PostgreSQL later
 
-- Every `PP.DB` collection corresponds to a model: `parties`, `companies`, `categories`, `subcategories`, `unions`, `vehicles`, `employees`, `roles`, `slips`, `ledger`, `banks`, `payments`, `receipts`, `incomeExpenses`, `heads`, `stock` (movements), `stockAdjustments`.
+- Every `PP.DB` collection corresponds to a model: `parties`, `companies`, `categories`, `subcategories`, `unions`, `vehicles`, `employees`, `roles`, `slips`, `ledger`, `banks`, `payments`, `receipts`, `incomeExpenses`, `heads`, `stock` (movements), `stockAdjustments`, `labours`, `labourEntries`, `departments`, `supplierCategories`, `customerCategories`.
 - To connect a backend, replace the `PP.DB` methods and `PP.Ledger.post*` with API calls. Posting should happen server-side inside a transaction.
 - **Weighbridge hardware:** replace `PP.Weighbridge.read()` in `storage.js`. It currently returns a simulated reading. Point it to a local agent or serial bridge that returns the indicator weight.
 - **Photos:** `PP.Images` stores Blobs in IndexedDB. In production these become file uploads (for example S3 or the local filesystem through Django storage).

@@ -30,7 +30,77 @@ window.PP = window.PP || {};
     PAYMENT: { label: 'Payment', cls: 'danger' },
     RECEIPT: { label: 'Receipt', cls: 'success' },
     INCOME: { label: 'Income', cls: 'primary' },
-    EXPENSE: { label: 'Expense', cls: 'secondary' }
+    EXPENSE: { label: 'Expense', cls: 'secondary' },
+    WAGES: { label: 'Wages', cls: 'secondary' },
+    ADVANCE: { label: 'Labour Advance', cls: 'warning' },
+    WAGE_PAYMENT: { label: 'Wages Paid (dues)', cls: 'danger' }
+  };
+  /* GST rates come from the GST Rates master (collection `gstRates`).
+     Documents store the numeric rate, so editing the master never changes saved entries. */
+  PP.DEFAULT_GST_RATES = [
+    { id: 'gst_0', name: 'Nil / Exempt', rate: 0, hsn: '', description: 'No GST — unregistered suppliers, exempt items', system: true },
+    { id: 'gst_5', name: 'GST 5%', rate: 5, hsn: '4401', description: 'Wood waste, sawdust, fuel wood', system: true },
+    { id: 'gst_12', name: 'GST 12%', rate: 12, hsn: '', description: '', system: true },
+    { id: 'gst_18', name: 'GST 18%', rate: 18, hsn: '4403 / 4412 / 9973', description: 'Wood in rough, plywood, weighment services', system: true },
+    { id: 'gst_28', name: 'GST 28%', rate: 28, hsn: '', description: '', system: true }
+  ];
+  PP.ensureGstRates = function () {
+    if (localStorage.getItem('pp_gstRates') === null) {
+      DB.saveAll('gstRates', PP.DEFAULT_GST_RATES.map(function (r) { return Object.assign({ status: 'Active' }, r); }));
+    }
+  };
+  /** Active rates as select options; `include` keeps a saved (possibly inactive) rate selectable. */
+  PP.gstRateOptions = function (include, suffix) {
+    PP.ensureGstRates();
+    var list = DB.all('gstRates').filter(function (r) { return r.status === 'Active' || Number(r.rate) === Number(include); })
+      .sort(function (a, b) { return a.rate - b.rate; });
+    if (include !== undefined && include !== null && include !== '' && !list.some(function (r) { return Number(r.rate) === Number(include); })) {
+      list.push({ rate: Number(include), name: include + '% (not in master)' });
+    }
+    return list.map(function (r) {
+      return { value: String(r.rate), label: r.name + (r.name.indexOf(r.rate + '%') === -1 ? ' (' + r.rate + '%)' : '') + (r.status === 'Inactive' ? ' — inactive' : '') + (suffix || '') };
+    });
+  };
+  /** Where a rate is used — blocks deleting it or changing its percentage. */
+  PP.gstRateUsage = function (rate) {
+    rate = Number(rate);
+    var n = 0;
+    DB.all('categories').forEach(function (c) { if (Number(c.gstRate) === rate) n++; });
+    DB.all('slips').forEach(function (s) { if ((s.gstAmount && Number(s.gstRate) === rate) || (s.chargeGst && Number(s.chargeGstRate) === rate)) n++; });
+    DB.all('incomeExpenses').forEach(function (r) { if (r.gstAmount && Number(r.gstRate) === rate) n++; });
+    if (Number(DB.setting('wbGstRate', 18)) === rate) n++;
+    return n;
+  };
+  PP.LABOUR_ENTRY_TYPES = {
+    Wages: { label: 'Wages', prefix: 'WG' },
+    Advance: { label: 'Advance', prefix: 'ADV' },
+    Settlement: { label: 'Pay pending wages', prefix: 'WG' }
+  };
+
+  /* ----- GST helpers ----- */
+  PP.Gst = {
+    ownCompany: function () { return DB.where('companies', function (c) { return c.isOwn && c.status === 'Active'; })[0] || {}; },
+    registered: function () { return !!PP.Gst.ownCompany().gstin; },
+    ownState: function () { var g = PP.Gst.ownCompany().gstin; return g ? g.slice(0, 2) : '32'; },
+    wbRate: function () { return PP.Gst.registered() ? Number(DB.setting('wbGstRate', 18)) : 0; },
+    /** Split a GST-inclusive amount into taxable value + tax. */
+    splitInclusive: function (amount, rate) {
+      amount = PP.round2(amount); rate = Number(rate) || 0;
+      var taxable = PP.round2(amount / (1 + rate / 100));
+      return { taxable: taxable, gst: PP.round2(amount - taxable) };
+    },
+    /** Interstate when the party's GSTIN state differs from ours. */
+    isInterState: function (partyId) {
+      var p = DB.get('parties', partyId);
+      return !!(p && p.gstin && p.gstin.slice(0, 2) !== PP.Gst.ownState());
+    },
+    /** GST on a purchase slip: taxable value is the goods value before union/tea deductions. */
+    slipTaxable: function (scenario, s) {
+      var net = Number(s.net) || 0, rate = Number(s.rate) || 0;
+      if (scenario === 'WOOD') return PP.round2((net - (Number(s.deduction) || 0)) * rate);
+      if (scenario) return PP.round2(net * rate);
+      return 0;
+    }
   };
   PP.WB_INCOME_HEAD = 'Income From Weighbridge';
   PP.PAYMENT_MODES = ['Cash', 'Bank Transfer', 'UPI', 'Cheque'];
@@ -59,7 +129,10 @@ window.PP = window.PP || {};
   function entry(base) {
     return Object.assign({
       id: PP.uid('led'), debit: 0, credit: 0, partyDebit: 0, partyCredit: 0,
-      cashDelta: 0, bankId: null, partyId: null, mode: null
+      cashDelta: 0, bankId: null, partyId: null, mode: null,
+      labourId: null, labourDebit: 0, labourCredit: 0,
+      plAmount: 0,             // amount that counts in Profit & Loss (excludes GST)
+      taxable: 0, gst: 0, gstRate: 0, gstDir: null // 'output' (on income) | 'input' (on purchases/expenses)
     }, base);
   }
 
@@ -95,20 +168,26 @@ window.PP = window.PP || {};
           credit: charge,
           partyDebit: onAccount ? charge : 0,
           cashDelta: onAccount ? 0 : charge,
-          mode: onAccount ? 'On account' : 'Cash'
+          mode: onAccount ? 'On account' : 'Cash',
+          plAmount: PP.round2(charge - (slip.chargeGst || 0)), taxable: PP.round2(charge - (slip.chargeGst || 0)),
+          gst: PP.round2(slip.chargeGst || 0), gstRate: slip.chargeGstRate || 0, gstDir: slip.chargeGst ? 'output' : null
         }));
       }
-      if (slip.scenario && PP.round2(slip.netRate) > 0) {
+      var payable = PP.round2((Number(slip.netRate) || 0) + (Number(slip.gstAmount) || 0));
+      if (slip.scenario && payable > 0) {
         var desc = catLabel + ' purchase · ' + PP.fmt.kg(slip.net);
         if (slip.scenario === 'WOOD' && Number(slip.deduction)) desc += ' − ' + PP.fmt.kg(slip.deduction) + ' deduction';
         desc += ' @ ' + PP.fmt.money(slip.rate) + '/kg';
         if (slip.scenario === 'WOOD' && (Number(slip.unionCharge) || Number(slip.teaCharge))) {
           desc += ' less union ' + PP.fmt.money(slip.unionCharge) + ', tea ' + PP.fmt.money(slip.teaCharge);
         }
+        if (slip.gstAmount) desc += ' + GST ' + slip.gstRate + '% ' + PP.fmt.money(slip.gstAmount);
         rows.push(entry({
           date: slip.date, ts: slip.createdAt, ref: slip.slipNo, type: 'PURCHASE',
           partyId: slip.partyId, account: 'Purchase – ' + PP.PURCHASE_SCENARIOS[slip.scenario].label,
-          description: desc, debit: PP.round2(slip.netRate), partyCredit: PP.round2(slip.netRate), mode: 'On account'
+          description: desc, debit: payable, partyCredit: payable, mode: 'On account',
+          plAmount: PP.round2(slip.netRate), taxable: PP.round2(slip.taxable || 0),
+          gst: PP.round2(slip.gstAmount || 0), gstRate: slip.gstRate || 0, gstDir: slip.gstAmount ? 'input' : null
         }));
       }
       return rows;
@@ -139,15 +218,69 @@ window.PP = window.PP || {};
     /* ----- manual income / expense (cash or bank; party is a tag only) ----- */
     postIncomeExpense: function (r) {
       var isInc = r.kind === 'income';
-      var amt = PP.round2(r.amount);
+      var taxable = PP.round2(r.amount);
+      var gst = PP.round2(r.gstAmount || 0);
+      var amt = PP.round2(taxable + gst);
       var bank = PP.modeNeedsBank(r.mode) ? DB.get('banks', r.bankId) : null;
       Ledger.post(r.kind, r.id, [entry({
         date: r.date, ts: r.date + 'T' + (r.createdAt || '').slice(11, 19), ref: r.number,
         type: isInc ? 'INCOME' : 'EXPENSE', partyId: r.partyId || null, account: r.head,
-        description: (r.description || r.head) + ' · ' + r.mode + (bank ? ' (' + bank.bankName + ')' : ''),
+        description: (r.description || r.head) + ' · ' + r.mode + (bank ? ' (' + bank.bankName + ')' : '') + (gst ? ' · incl. GST ' + r.gstRate + '%' : ''),
         debit: isInc ? 0 : amt, credit: isInc ? amt : 0,
-        cashDelta: isInc ? amt : -amt, bankId: bank ? bank.id : null, mode: r.mode
+        cashDelta: isInc ? amt : -amt, bankId: bank ? bank.id : null, mode: r.mode,
+        plAmount: taxable, taxable: taxable, gst: gst, gstRate: r.gstRate || 0, gstDir: gst ? (isInc ? 'output' : 'input') : null
       })]);
+    },
+
+    /* ----- labour: wages earned / advances / paying pending wages -----
+       Labour balance > 0 → advance outstanding (labour owes us)
+       Labour balance < 0 → wages payable to the labour */
+    postLabourEntry: function (w) {
+      var lab = DB.get('labours', w.labourId) || {};
+      var bank = PP.modeNeedsBank(w.mode) ? DB.get('banks', w.bankId) : null;
+      var via = w.mode + (bank ? ' (' + bank.bankName + ')' : '');
+      var base = { date: w.date, ts: w.date + 'T' + (w.createdAt || '').slice(11, 19), ref: w.number, labourId: w.labourId,
+        bankId: bank ? bank.id : null, mode: w.mode };
+      var row;
+      if (w.type === 'Wages') {
+        var gross = PP.round2(w.gross), paid = PP.round2(w.paid);
+        row = entry(Object.assign(base, {
+          type: 'WAGES', account: 'Salaries & Wages',
+          description: 'Wages · ' + lab.name + (w.period ? ' · ' + w.period : '') + ' · gross ' + PP.fmt.money(gross) +
+            (w.recovery ? ' − advance ' + PP.fmt.money(w.recovery) : '') + ' · paid ' + PP.fmt.money(paid) + (paid ? ' by ' + via : ''),
+          debit: gross, cashDelta: -paid, labourCredit: gross, labourDebit: paid, plAmount: gross
+        }));
+      } else {
+        var amt = PP.round2(w.amount);
+        var adv = w.type === 'Advance';
+        row = entry(Object.assign(base, {
+          type: adv ? 'ADVANCE' : 'WAGE_PAYMENT', account: adv ? 'Labour Advance' : 'Wages Payable',
+          description: (adv ? 'Advance to ' : 'Pending wages paid to ') + lab.name + ' by ' + via + (w.description ? ' · ' + w.description : ''),
+          debit: amt, cashDelta: -amt, labourDebit: amt
+        }));
+      }
+      Ledger.post('labour', w.id, [row]);
+    },
+    labourOpening: function (l) {
+      var amt = PP.round2(l.openingBalance);
+      return l.openingType === 'Wages due' ? -amt : amt;
+    },
+    labourEntries: function (labourId) {
+      return DB.where('ledger', function (e) { return e.labourId === labourId && (e.labourDebit || e.labourCredit); }).sort(Ledger.byTime);
+    },
+    labourBalance: function (labourId) {
+      var l = DB.get('labours', labourId);
+      if (!l) return 0;
+      return PP.round2(Ledger.labourEntries(labourId).reduce(function (s, e) { return s + e.labourDebit - e.labourCredit; }, Ledger.labourOpening(l)));
+    },
+    labourTotals: function () {
+      var adv = 0, due = 0;
+      DB.all('labours').forEach(function (l) { var b = Ledger.labourBalance(l.id); if (b > 0) adv += b; else due -= b; });
+      return { advance: PP.round2(adv), due: PP.round2(due) };
+    },
+    /** Output GST − input GST up to a date (positive = payable to government). */
+    gstNet: function () {
+      return PP.round2(DB.all('ledger').reduce(function (s, e) { return s + (e.gstDir === 'output' ? e.gst : e.gstDir === 'input' ? -e.gst : 0); }, 0));
     },
 
     /* ----- party balances ----- */
@@ -216,6 +349,7 @@ window.PP = window.PP || {};
         case 'payment': return 'accounts/payments.html?view=' + e.sourceId;
         case 'receipt': return 'accounts/receipts.html?view=' + e.sourceId;
         case 'income': case 'expense': return 'accounts/income-expenses.html?view=' + e.sourceId;
+        case 'labour': return 'accounts/income-expenses.html?wview=' + e.sourceId;
       }
       return null;
     }

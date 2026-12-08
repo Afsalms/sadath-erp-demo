@@ -16,30 +16,38 @@ PP.pages = PP.pages || {};
 
   PP.NAV = [
     { key: 'dashboard', label: 'Dashboard', icon: 'grid-1x2', href: 'index.html', perm: 'dashboard.view' },
-    { group: 'Masters', icon: 'database', items: [
-      { key: 'parties', label: 'Party Master', icon: 'people', href: 'masters/parties.html', perm: 'masters.view' },
-      { key: 'companies', label: 'Company Master', icon: 'building', href: 'masters/companies.html', perm: 'masters.view' },
-      { key: 'categories', label: 'Category & Subcategory', icon: 'tags', href: 'masters/categories.html', perm: 'masters.view' },
-      { key: 'unions', label: 'Trade Union Master', icon: 'person-badge', href: 'masters/unions.html', perm: 'masters.view' },
-      { key: 'vehicles', label: 'Vehicle Master', icon: 'truck', href: 'masters/vehicles.html', perm: 'masters.view' },
-      { key: 'employees', label: 'Employee Master', icon: 'person-vcard', href: 'masters/employees.html', perm: 'masters.view' },
-      { key: 'roles', label: 'Role Management', icon: 'shield-lock', href: 'masters/roles.html', perm: 'masters.view' }
-    ] },
-    { group: 'Weighbridge', icon: 'speedometer2', items: [
-      { key: 'slip-new', label: 'Create Weighing Slip', icon: 'plus-square', href: 'weighbridge/slip-form.html', perm: 'slips.create' },
-      { key: 'slips', label: 'Weighing Slip Register', icon: 'journal-text', href: 'weighbridge/slips.html', perm: 'slips.view' }
+    { group: 'Accounts', icon: 'calculator', items: [
+      { key: 'statements', label: 'Party Statements', icon: 'file-earmark-text', href: 'accounts/party-statements.html', perm: 'accounts.view' },
+      { key: 'daybook', label: 'Day Book', icon: 'book', href: 'accounts/day-book.html', perm: 'accounts.view' },
+      { key: 'income-expenses', label: 'Income, Expense & Wages', icon: 'arrow-down-up', href: 'accounts/income-expenses.html', perm: 'accounts.view' },
+      { key: 'outstanding', label: 'Payables & Receivables', icon: 'clipboard-data', href: 'accounts/outstanding.html', perm: 'accounts.view' },
+      { key: 'profit-loss', label: 'Profit & Loss', icon: 'graph-up-arrow', href: 'accounts/profit-loss.html', perm: 'accounts.view' },
+      { key: 'gst', label: 'GST Summary', icon: 'percent', href: 'accounts/gst.html', perm: 'accounts.view' },
+      { key: 'banks', label: 'Bank Management', icon: 'bank', href: 'accounts/banks.html', perm: 'accounts.view' },
+      { key: 'payments', label: 'Payments', icon: 'box-arrow-up-right', href: 'accounts/payments.html', perm: 'accounts.view' },
+      { key: 'receipts', label: 'Receipts', icon: 'box-arrow-in-down-left', href: 'accounts/receipts.html', perm: 'accounts.view' }
     ] },
     { group: 'Inventory', icon: 'box-seam', items: [
       { key: 'stock', label: 'Stock Summary', icon: 'box-seam', href: 'inventory/stock.html', perm: 'stock.view' },
       { key: 'stock-movement', label: 'Stock Movement', icon: 'arrow-left-right', href: 'inventory/stock-movement.html', perm: 'stock.view' }
     ] },
-    { group: 'Accounts', icon: 'calculator', items: [
-      { key: 'statements', label: 'Party Statements', icon: 'file-earmark-text', href: 'accounts/party-statements.html', perm: 'accounts.view' },
-      { key: 'daybook', label: 'Day Book', icon: 'book', href: 'accounts/day-book.html', perm: 'accounts.view' },
-      { key: 'income-expenses', label: 'Income & Expense Entries', icon: 'arrow-down-up', href: 'accounts/income-expenses.html', perm: 'accounts.view' },
-      { key: 'banks', label: 'Bank Management', icon: 'bank', href: 'accounts/banks.html', perm: 'accounts.view' },
-      { key: 'payments', label: 'Payments', icon: 'box-arrow-up-right', href: 'accounts/payments.html', perm: 'accounts.view' },
-      { key: 'receipts', label: 'Receipts', icon: 'box-arrow-in-down-left', href: 'accounts/receipts.html', perm: 'accounts.view' }
+    { group: 'Weighbridge', icon: 'speedometer2', items: [
+      { key: 'slip-new', label: 'Create Weighing Slip', icon: 'plus-square', href: 'weighbridge/slip-form.html', perm: 'slips.create' },
+      { key: 'slips', label: 'Weighing Slip Register', icon: 'journal-text', href: 'weighbridge/slips.html', perm: 'slips.view' }
+    ] },
+    { group: 'Masters', icon: 'database', items: [
+      { key: 'parties', label: 'Party Master', icon: 'people', href: 'masters/parties.html', perm: 'masters.view' },
+      { key: 'supplierCategories', label: 'Supplier Categories', icon: 'truck-flatbed', href: 'masters/supplier-categories.html', perm: 'masters.view' },
+      { key: 'customerCategories', label: 'Customer Categories', icon: 'bag', href: 'masters/customer-categories.html', perm: 'masters.view' },
+      { key: 'labours', label: 'Labour Master', icon: 'person-workspace', href: 'masters/labours.html', perm: 'masters.view' },
+      { key: 'departments', label: 'Labour Departments', icon: 'diagram-3', href: 'masters/departments.html', perm: 'masters.view' },
+      { key: 'companies', label: 'Company Master', icon: 'building', href: 'masters/companies.html', perm: 'masters.view' },
+      { key: 'gstRates', label: 'GST Rates', icon: 'percent', href: 'masters/gst-rates.html', perm: 'masters.view' },
+      { key: 'categories', label: 'Category & Subcategory', icon: 'tags', href: 'masters/categories.html', perm: 'masters.view' },
+      { key: 'unions', label: 'Trade Union Master', icon: 'person-badge', href: 'masters/unions.html', perm: 'masters.view' },
+      { key: 'vehicles', label: 'Vehicle Master', icon: 'truck', href: 'masters/vehicles.html', perm: 'masters.view' },
+      { key: 'employees', label: 'Employee Master', icon: 'person-vcard', href: 'masters/employees.html', perm: 'masters.view' },
+      { key: 'roles', label: 'Role Management', icon: 'shield-lock', href: 'masters/roles.html', perm: 'masters.view' }
     ] }
   ];
 
@@ -49,13 +57,26 @@ PP.pages = PP.pages || {};
       '<i class="bi bi-' + it.icon + '"></i><span>' + PP.esc(it.label) + '</span></a></li>';
   }
 
+  /** Group open/closed state is remembered per browser; the active page's group is always open. */
+  function groupOpen(name, hasActive) {
+    if (hasActive) return true;
+    var st = {};
+    try { st = JSON.parse(localStorage.getItem('pp_nav_groups')) || {}; } catch (e) { /* ignore */ }
+    return st[name] === true;
+  }
+
   function sidebarHtml(active) {
     var html = '';
     PP.NAV.forEach(function (n) {
       if (n.group) {
         var items = n.items.filter(function (i) { return PP.Auth.can(i.perm); });
         if (!items.length) return;
-        html += '<li class="pp-nav-group"><span>' + PP.esc(n.group) + '</span></li>' + items.map(function (i) { return navItem(i, active); }).join('');
+        var hasActive = items.some(function (i) { return i.key === active; });
+        var open = groupOpen(n.group, hasActive);
+        var id = 'nav-' + n.group.toLowerCase();
+        html += '<li class="pp-nav-group-li"><button class="pp-nav-group-btn" type="button" data-pp-group="' + PP.esc(n.group) + '" aria-expanded="' + open + '" aria-controls="' + id + '" title="' + PP.esc(n.group) + '">' +
+          '<i class="bi bi-' + n.icon + ' pp-group-icon"></i><span>' + PP.esc(n.group) + '</span><i class="bi bi-chevron-down"></i></button>' +
+          '<ul class="list-unstyled pp-nav-sub" id="' + id + '"' + (open ? '' : ' hidden') + '>' + items.map(function (i) { return navItem(i, active); }).join('') + '</ul></li>';
       } else if (PP.Auth.can(n.perm)) {
         html += navItem(n, active);
       }
@@ -111,6 +132,15 @@ PP.pages = PP.pages || {};
       }
     });
     $(document).on('click', '[data-pp-close]', function () { $('body').removeClass('pp-drawer-open'); });
+    $(document).on('click', '[data-pp-group]', function () {
+      var $b = $(this), open = $b.attr('aria-expanded') !== 'true';
+      $b.attr('aria-expanded', open);
+      $('#' + $b.attr('aria-controls')).prop('hidden', !open);
+      var st = {};
+      try { st = JSON.parse(localStorage.getItem('pp_nav_groups')) || {}; } catch (e) { /* ignore */ }
+      st[$b.data('pp-group')] = open;
+      try { localStorage.setItem('pp_nav_groups', JSON.stringify(st)); } catch (e) { /* ignore */ }
+    });
     $(document).on('keydown', function (e) { if (e.key === 'Escape') $('body').removeClass('pp-drawer-open'); });
     $(document).on('click', '[data-pp-logout]', function () {
       PP.Auth.logout();
@@ -143,6 +173,7 @@ PP.pages = PP.pages || {};
     PP.boot().then(function () {
       if (pageKey === 'login') { PP.pages.login.init(); return; }
       if (PP.Stock) PP.Stock.migrate();
+      PP.ensureGstRates();
       if (!PP.Auth.user()) { location.replace(PP.url('login.html')); return; }
       buildShell();
       var perm = document.body.getAttribute('data-perm');

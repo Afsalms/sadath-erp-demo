@@ -25,14 +25,14 @@
 
   /* ----- weighing slip: one A4 page, details top half, photos bottom half ----- */
   .slip-doc { height: 276mm; display: flex; flex-direction: column; overflow: hidden; }
-  .slip-doc .slip-top { height: 140mm; overflow: hidden; display: flex; flex-direction: column; }
+  .slip-doc .slip-top { flex: none; max-height: 165mm; overflow: hidden; display: flex; flex-direction: column; }
   .slip-doc .slip-bottom { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .slip-doc .slip-head { padding-bottom: 3mm; margin-bottom: 2mm; }
   .slip-doc .slip-grid { grid-template-columns: 1fr 1fr; gap: 0 5mm; }
   .slip-doc .slip-table { font-size: 8.6pt; }
-  .slip-doc .slip-table th, .slip-doc .slip-table td { padding: 1.1mm 2mm; }
+  .slip-doc .slip-table th, .slip-doc .slip-table td { padding: .9mm 2mm; }
   .slip-doc .slip-section-title { margin: 2mm 0 1mm; font-size: 7pt; }
-  .slip-doc .slip-signs { margin-top: auto; padding-top: 12mm; }
+  .slip-doc .slip-signs { margin-top: 0; padding-top: 11mm; }
   .slip-doc .slip-divider { margin: 3mm 0 1mm; }
   .slip-doc .slip-images { flex: 1; grid-template-rows: 1fr 1fr; gap: 3mm; min-height: 0; }
   .slip-doc .slip-img { min-height: 0; break-inside: avoid; }

@@ -219,16 +219,23 @@
       var $p = $('#pp-page');
       var today = PP.today();
       $p.html(PP.pageHeader({ title: 'Day Book', crumbs: [{ label: 'Accounts' }, { label: 'Day Book' }],
-        subtitle: 'Every financial transaction in date order. Debit / Credit are shown against the account named in each row.',
+        subtitle: 'Every financial transaction in date order. Green = money in, red = money out. Tap a row for full details.',
         actions: '<button class="btn btn-primary" id="printBtn" type="button"><i class="bi bi-printer"></i> Print day book</button>' }));
       var typeOpts = Object.keys(PP.ENTRY_TYPES).map(function (k) { return '<option value="' + k + '">' + PP.ENTRY_TYPES[k].label + '</option>'; }).join('');
       $p.append('<div id="printHead"></div><div class="card pp-card mb-3 no-print"><div class="card-body py-2"><div class="pp-toolbar">' + dateFilters(PP.qs('from') || today, PP.qs('to') || today) +
         '<div><label class="form-label" for="ftype">Transaction type</label><select class="form-select" id="ftype"><option value="">All types</option>' + typeOpts + '</select></div>' +
         '<div class="pp-grow"><label class="form-label" for="q">Search</label><div class="pp-search"><i class="bi bi-search"></i><input class="form-control" id="q" type="search" placeholder="Reference, party, account or description"></div></div>' +
         '<div><label class="form-label d-none d-sm-block">&nbsp;</label><div class="btn-group w-100" role="group" aria-label="Quick dates"><button class="btn btn-light border js-q" data-d="0" type="button">Today</button><button class="btn btn-light border js-q" data-d="6" type="button">7 days</button><button class="btn btn-light border js-q" data-d="29" type="button">30 days</button></div></div>' +
+        '<div class="d-flex align-items-end"><div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" role="switch" id="showDetails"><label class="form-check-label small" for="showDetails">Show all details</label></div></div>' +
         '</div></div></div><div id="summary" class="mb-3"></div><div class="card pp-card"><div id="tbl"></div></div>');
       var self = this;
-      $p.on('input change', '#from, #to, #ftype, #q', function () { self.render(); });
+      $p.on('input change', '#from, #to, #ftype, #q, #showDetails', function () { self.render(); });
+      $p.on('click', '.dbk-row', function (e) {
+        if ($(e.target).closest('a').length) return;
+        var id = $(this).data('id'), $d = $('tr.dbk-detail[data-for="' + id + '"]'), open = $d.hasClass('d-none');
+        $d.toggleClass('d-none', !open);
+        $(this).find('.js-dbk-toggle').attr('aria-expanded', open).find('i').toggleClass('bi-chevron-down', !open).toggleClass('bi-chevron-up', open);
+      });
       $p.on('click', '.js-q', function () { $('#to').val(today); $('#from').val(PP.addDays(today, -Number($(this).data('d')))); self.render(); });
       $('#printBtn').on('click', function () { window.print(); });
       this.render();
@@ -236,126 +243,172 @@
 
     render: function () {
       var from = $('#from').val(), to = $('#to').val(), t = $('#ftype').val(), q = $('#q').val().trim();
+      var showAll = $('#showDetails').is(':checked');
       if (from && to && from > to) { $('#tbl').html('<div class="p-3">' + PP.emptyHtml({ icon: 'calendar-x', title: 'Check the dates', text: '"From" must be on or before "To".' }) + '</div>'); return; }
       var entries = L.all().filter(function (e) { return (!from || e.date >= from) && (!to || e.date <= to); }).sort(L.byTime);
       var opening = L.totalMoney(from || null);
       var inTotal = 0, outTotal = 0;
       entries.forEach(function (e) { if (e.cashDelta > 0) inTotal += e.cashDelta; else outTotal -= e.cashDelta; });
       var closing = PP.round2(opening + inTotal - outTotal);
+      function who(e) { return nameOf('parties', e.partyId) || nameOf('labours', e.labourId); }
       var shown = entries.filter(function (e) {
         if (t && e.type !== t) return false;
-        return PP.matches(q, [e.ref, e.description, e.account, nameOf('parties', e.partyId)]);
+        return PP.matches(q, [e.ref, e.description, e.account, who(e)]);
       });
       var dr = 0, cr = 0;
       shown.forEach(function (e) { dr += e.debit; cr += e.credit; });
       $('#summary').html('<div class="pp-kv-strip">' +
         '<div><div class="k">Opening balance</div><div class="v">' + PP.fmt.money(opening) + '</div><div class="small text-muted">Cash + bank' + (from ? ' on ' + PP.fmt.date(from) : '') + '</div></div>' +
-        '<div><div class="k">Money in</div><div class="v pp-amount-cr">' + PP.fmt.money(inTotal) + '</div></div>' +
-        '<div><div class="k">Money out</div><div class="v pp-amount-dr">' + PP.fmt.money(outTotal) + '</div></div>' +
+        '<div><div class="k"><i class="bi bi-arrow-down-left text-success"></i> Money in</div><div class="v pp-in">' + PP.fmt.money(inTotal) + '</div></div>' +
+        '<div><div class="k"><i class="bi bi-arrow-up-right text-danger"></i> Money out</div><div class="v pp-out">' + PP.fmt.money(outTotal) + '</div></div>' +
         '<div><div class="k">Closing balance</div><div class="v">' + PP.fmt.money(closing) + '</div><div class="small text-muted">Cash + bank' + (to ? ' at end of ' + PP.fmt.date(to) : '') + '</div></div>' +
         '<div><div class="k">Debit / Credit total</div><div class="v">' + PP.fmt.money(dr) + ' / ' + PP.fmt.money(cr) + '</div><div class="small text-muted">' + shown.length + ' entr' + (shown.length === 1 ? 'y' : 'ies') + (t || q ? ' (filtered)' : '') + '</div></div></div>');
       $('#printHead').html(printHeader('Day Book', periodText(from, to)));
 
       if (!shown.length) { $('#tbl').html(PP.emptyHtml({ icon: 'book', title: 'No transactions', text: 'Nothing was recorded for these dates and filters.' })); return; }
-      // group by date
       var byDate = {};
       shown.forEach(function (e) { (byDate[e.date] = byDate[e.date] || []).push(e); });
-      var running = opening;
       var cashByDate = {};
       entries.forEach(function (e) { cashByDate[e.date] = (cashByDate[e.date] || 0) + e.cashDelta; });
       var body = Object.keys(byDate).sort().map(function (d) {
         var list = byDate[d], ddr = 0, dcr = 0;
         var dayOpen = L.totalMoney(d);
         var dayClose = PP.round2(dayOpen + (cashByDate[d] || 0));
-        running = dayClose;
         var rows = list.map(function (e) {
           ddr += e.debit; dcr += e.credit;
-          return '<tr><td data-label="Date" class="text-nowrap">' + PP.fmt.date(e.date) + '</td><td class="td-primary">' + refLink(e) + ' ' + typeBadge(e.type) + '</td>' +
-            '<td data-label="Description" class="small">' + PP.esc(e.description) + (e.cashDelta ? '' : ' <span class="badge text-bg-light pp-badge">Non-cash</span>') + '</td>' +
-            '<td data-label="Party">' + (PP.esc(nameOf('parties', e.partyId)) || '<span class="text-muted">—</span>') + '</td><td data-label="Account">' + PP.esc(e.account) + (e.cashDelta ? '<div class="small text-muted">' + accName(e.bankId || L.CASH) + '</div>' : '') + '</td>' +
-            '<td data-label="Debit" class="text-end pp-num">' + PP.fmt.amt(e.debit) + '</td><td data-label="Credit" class="text-end pp-num">' + PP.fmt.amt(e.credit) + '</td></tr>';
+          var dir = e.cashDelta > 0 ? 'in' : e.cashDelta < 0 ? 'out' : 'none';
+          var bank = e.cashDelta ? accName(e.bankId || L.CASH) : '';
+          var detail = '<div class="dbk-detail-grid">' +
+            '<div><span class="dbk-lbl">Reference</span>' + refLink(e) + ' ' + typeBadge(e.type) + '</div>' +
+            '<div><span class="dbk-lbl">Details</span>' + PP.esc(e.description) + '</div>' +
+            '<div><span class="dbk-lbl">Cash / bank</span>' + (e.cashDelta ? '<b class="' + (dir === 'in' ? 'pp-in' : 'pp-out') + '">' + (dir === 'in' ? 'In ' : 'Out ') + PP.fmt.money(Math.abs(e.cashDelta)) + '</b> · ' + PP.esc(bank) : 'No cash movement (on account)') + '</div>' +
+            (e.gst ? '<div><span class="dbk-lbl">GST</span>' + PP.fmt.money(e.gst) + ' @ ' + e.gstRate + '% ' + (e.gstDir === 'output' ? 'output' : 'input') + ' · taxable ' + PP.fmt.money(e.taxable) + '</div>' : '') +
+            '</div>';
+          return '<tr class="dbk-row dbk-' + dir + '" data-id="' + e.id + '"><td data-label="Date" class="text-nowrap">' + PP.fmt.date(e.date) + '</td>' +
+            '<td class="td-primary">' + (PP.esc(who(e)) || '<span class="text-muted">—</span>') + '</td>' +
+            '<td data-label="Account">' + PP.esc(e.account) + '</td>' +
+            '<td data-label="Debit" class="text-end pp-num pp-out">' + PP.fmt.amt(e.debit) + '</td><td data-label="Credit" class="text-end pp-num pp-in">' + PP.fmt.amt(e.credit) + '</td>' +
+            '<td class="td-actions dbk-toggle-cell"><button type="button" class="btn btn-sm btn-light btn-icon js-dbk-toggle" aria-expanded="' + showAll + '" aria-label="Show details for ' + PP.esc(e.ref) + '"><i class="bi bi-chevron-' + (showAll ? 'up' : 'down') + '"></i></button></td></tr>' +
+            '<tr class="dbk-detail' + (showAll ? '' : ' d-none') + '" data-for="' + e.id + '"><td colspan="6">' + detail + '</td></tr>';
         }).join('');
-        return '<tr class="row-opening"><td colspan="5" class="td-primary">' + PP.fmt.date(d) + ' · opening cash &amp; bank</td><td></td><td class="text-end pp-num" data-label="Opening">' + PP.fmt.money(dayOpen) + '</td></tr>' + rows +
-          '<tr class="row-total"><td colspan="5" class="td-primary">Daily total · ' + PP.fmt.date(d) + '</td><td class="text-end pp-num" data-label="Debit">' + PP.fmt.money(ddr) + '</td><td class="text-end pp-num" data-label="Credit">' + PP.fmt.money(dcr) + '</td></tr>' +
-          '<tr class="row-opening"><td colspan="6" class="td-primary">Closing cash &amp; bank · ' + PP.fmt.date(d) + '</td><td class="text-end pp-num fw-semibold" data-label="Closing">' + PP.fmt.money(dayClose) + '</td></tr>';
+        return '<tr class="row-opening"><td colspan="4" class="td-primary">' + PP.fmt.date(d) + ' · opening cash &amp; bank</td><td class="text-end pp-num" data-label="Opening">' + PP.fmt.money(dayOpen) + '</td><td class="td-empty-mobile"></td></tr>' + rows +
+          '<tr class="row-total"><td colspan="3" class="td-primary">Daily total · ' + PP.fmt.date(d) + '</td><td class="text-end pp-num pp-out" data-label="Debit">' + PP.fmt.money(ddr) + '</td><td class="text-end pp-num pp-in" data-label="Credit">' + PP.fmt.money(dcr) + '</td><td class="td-empty-mobile"></td></tr>' +
+          '<tr class="row-opening"><td colspan="4" class="td-primary">Closing cash &amp; bank · ' + PP.fmt.date(d) + '</td><td class="text-end pp-num fw-semibold" data-label="Closing">' + PP.fmt.money(dayClose) + '</td><td class="td-empty-mobile"></td></tr>';
       }).join('');
-      $('#tbl').html('<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Date</th><th>Reference</th><th>Description</th><th>Party</th><th>Account</th><th class="text-end">Debit</th><th class="text-end">Credit</th></tr></thead><tbody>' + body + '</tbody>' +
-        '<tfoot><tr><td colspan="5" class="td-primary">Total for period</td><td class="text-end pp-num" data-label="Debit">' + PP.fmt.money(dr) + '</td><td class="text-end pp-num" data-label="Credit">' + PP.fmt.money(cr) + '</td></tr></tfoot></table></div>' +
-        '<div class="pp-table-count">Income and receipts are credits; purchases, expenses and payments are debits. Non-cash rows (purchase payables, charges on account) do not change the cash &amp; bank balance.</div>');
+      $('#tbl').html('<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0 dbk-table"><thead><tr><th>Date</th><th>Party</th><th>Account</th><th class="text-end">Debit</th><th class="text-end">Credit</th><th class="text-end"><span class="visually-hidden">Details</span></th></tr></thead><tbody>' + body + '</tbody>' +
+        '<tfoot><tr><td colspan="3" class="td-primary">Total for period</td><td class="text-end pp-num pp-out" data-label="Debit">' + PP.fmt.money(dr) + '</td><td class="text-end pp-num pp-in" data-label="Credit">' + PP.fmt.money(cr) + '</td><td class="td-empty-mobile"></td></tr></tfoot></table></div>' +
+        '<div class="pp-table-count"><span class="dbk-key dbk-key-in"></span>Money in &nbsp; <span class="dbk-key dbk-key-out"></span>Money out &nbsp; <span class="dbk-key"></span>On account (no cash). Debit in red, credit in green. Tap a row to see its details.</div>');
     }
   };
 
   /* ===================================================================
-     INCOME & EXPENSE ENTRIES
+     INCOME, EXPENSE & WAGES
+     Manual income / expense entries (with GST) and labour wage entries:
+       Wages      – wages earned for a period, less advance recovered, amount paid now
+       Advance    – money given to a labour in advance
+       Settlement – paying wages that were left due earlier
+     Every entry appears in the day book; labour entries also in the
+     labour's statement.
      =================================================================== */
+  function gstOptions(include) { return PP.gstRateOptions(include); }
+
   PP.pages.incomeExpenses = {
     init: function () {
       var a = PP.qs('action');
       if (a === 'new') this.form(null, PP.qs('kind') === 'expense' ? 'expense' : 'income');
       else if (a === 'edit') this.form(DB.get('incomeExpenses', PP.qs('id')));
+      else if (a === 'labour') this.labourForm(null, PP.qs('type'));
+      else if (a === 'wedit') this.labourForm(DB.get('labourEntries', PP.qs('id')));
       else if (PP.qs('view')) this.view(DB.get('incomeExpenses', PP.qs('view')));
+      else if (PP.qs('wview')) this.labourView(DB.get('labourEntries', PP.qs('wview')));
       else this.list();
     },
+
     list: function () {
       var can = PP.Auth.can('accounts.manage');
       var $p = $('#pp-page');
-      $p.html(PP.pageHeader({ title: 'Income & Expense Entries', crumbs: [{ label: 'Accounts' }, { label: 'Income & Expense Entries' }],
-        subtitle: 'Manual entries only. Weighbridge income is posted automatically from weighing slips and appears in the day book.',
-        actions: can ? '<a class="btn btn-primary" href="?action=new&kind=income"><i class="bi bi-plus-lg"></i> Income</a><a class="btn btn-outline-primary" href="?action=new&kind=expense"><i class="bi bi-dash-lg"></i> Expense</a>' : '' }));
+      $p.html(PP.pageHeader({ title: 'Income, Expense & Wages', crumbs: [{ label: 'Accounts' }, { label: 'Income, Expense & Wages' }],
+        subtitle: 'Manual entries. Weighbridge income is posted automatically from weighing slips. Wages and advances also update each labour\'s statement.',
+        actions: can ? '<a class="btn btn-primary" href="?action=new&kind=income"><i class="bi bi-plus-lg"></i> Income</a><a class="btn btn-outline-primary" href="?action=new&kind=expense"><i class="bi bi-dash-lg"></i> Expense</a>' +
+          '<a class="btn btn-outline-primary" href="?action=labour&type=Wages"><i class="bi bi-cash-stack"></i> Wages</a><a class="btn btn-outline-primary" href="?action=labour&type=Advance"><i class="bi bi-arrow-up-right-circle"></i> Advance</a>' : '' }));
       var heads = DB.all('heads').filter(function (h) { return !h.auto; });
       $p.append('<div class="card pp-card"><div class="card-header"><div class="pp-toolbar w-100">' +
-        '<div><label class="form-label" for="fkind">Type</label><select class="form-select" id="fkind"><option value="">Income and expense</option><option value="income">Income</option><option value="expense">Expense</option></select></div>' +
+        '<div><label class="form-label" for="fkind">Type</label><select class="form-select" id="fkind"><option value="">All entries</option><option value="income">Income</option><option value="expense">Expense</option><option value="labour">Wages &amp; advances</option></select></div>' +
         dateFilters('', '') +
         '<div><label class="form-label" for="fhead">Head</label><select class="form-select" id="fhead"><option value="">All heads</option>' + heads.map(function (h) { return '<option>' + PP.esc(h.name) + '</option>'; }).join('') + '</select></div>' +
-        '<div class="pp-grow"><label class="form-label" for="q">Search</label><div class="pp-search"><i class="bi bi-search"></i><input class="form-control" id="q" type="search" placeholder="Number, party or description"></div></div>' +
+        '<div><label class="form-label" for="flab">Labour</label><select class="form-select" id="flab"><option value="">All labours</option>' + PP.options('labours').map(function (o) { return '<option value="' + o.value + '">' + PP.esc(o.label) + '</option>'; }).join('') + '</select></div>' +
+        '<div class="pp-grow"><label class="form-label" for="q">Search</label><div class="pp-search"><i class="bi bi-search"></i><input class="form-control" id="q" type="search" placeholder="Number, party, labour or description"></div></div>' +
         '</div></div><div class="px-3 pt-3" id="totals"></div><div id="tbl"></div></div>');
-      var table = new PP.Table($('#tbl'), { pageSize: 10, empty: { icon: 'arrow-down-up', title: 'No entries found', text: 'Change the filters' + (can ? ' or add an income or expense entry.' : '.') }, columns: [
-        { label: 'Number', primary: true, render: function (r) { return '<a class="pp-num fw-semibold" href="?view=' + r.id + '">' + PP.esc(r.number) + '</a>'; } },
+      function link(r) { return r.isLabour ? '?wview=' + r.id : '?view=' + r.id; }
+      var table = new PP.Table($('#tbl'), { pageSize: 12, empty: { icon: 'arrow-down-up', title: 'No entries found', text: 'Change the filters' + (can ? ' or add a new entry.' : '.') }, columns: [
+        { label: 'Number', primary: true, render: function (r) { return '<a class="pp-num fw-semibold" href="' + link(r) + '">' + PP.esc(r.number) + '</a>'; } },
         { label: 'Date', render: function (r) { return PP.fmt.date(r.date); } },
-        { label: 'Type', render: function (r) { return typeBadge(r.kind === 'income' ? 'INCOME' : 'EXPENSE'); } },
+        { label: 'Type', render: function (r) { return typeBadge(r.typeKey); } },
         { label: 'Head', render: function (r) { return PP.esc(r.head); } },
-        { label: 'Party', render: function (r) { return PP.esc(nameOf('parties', r.partyId)) || '<span class="text-muted">—</span>'; } },
+        { label: 'Party / Labour', render: function (r) { return PP.esc(r.who) || '<span class="text-muted">—</span>'; } },
         { label: 'Mode', render: function (r) { return PP.esc(r.mode) + (r.bankId ? '<div class="small text-muted">' + PP.esc(nameOf('banks', r.bankId, 'bankName')) + '</div>' : ''); } },
-        { label: 'Amount', cls: 'text-end pp-num fw-semibold', render: function (r) { return '<span class="' + (r.kind === 'income' ? 'pp-amount-cr' : 'pp-amount-dr') + '">' + PP.fmt.money(r.amount) + '</span>'; } },
-        { label: '', actions: true, render: function (r) { return '<a class="btn btn-sm btn-light" href="?view=' + r.id + '"><i class="bi bi-eye"></i> View</a>' + (can ? ' <a class="btn btn-sm btn-light" href="?action=edit&id=' + r.id + '"><i class="bi bi-pencil"></i> Edit</a>' : ''); } }
+        { label: 'GST', cls: 'text-end pp-num', render: function (r) { return r.gst ? PP.fmt.money(r.gst) : '<span class="text-muted">—</span>'; } },
+        { label: 'Amount', cls: 'text-end pp-num fw-semibold', render: function (r) { return '<span class="' + (r.isIn ? 'pp-amount-cr' : 'pp-amount-dr') + '">' + PP.fmt.money(r.total) + '</span>'; } },
+        { label: '', actions: true, render: function (r) { return '<a class="btn btn-sm btn-light" href="' + link(r) + '"><i class="bi bi-eye"></i> View</a>' + (can ? ' <a class="btn btn-sm btn-light" href="' + (r.isLabour ? '?action=wedit&id=' : '?action=edit&id=') + r.id + '"><i class="bi bi-pencil"></i> Edit</a>' : ''); } }
       ] });
+      var all = DB.all('incomeExpenses').map(function (r) {
+        var gst = Number(r.gstAmount) || 0;
+        return { id: r.id, number: r.number, date: r.date, createdAt: r.createdAt, kind: r.kind, typeKey: r.kind === 'income' ? 'INCOME' : 'EXPENSE', head: r.head,
+          who: nameOf('parties', r.partyId), mode: r.mode, bankId: r.bankId, gst: gst, total: PP.round2(r.amount + gst), isIn: r.kind === 'income', desc: r.description };
+      }).concat(DB.all('labourEntries').map(function (w) {
+        var tk = w.type === 'Wages' ? 'WAGES' : w.type === 'Advance' ? 'ADVANCE' : 'WAGE_PAYMENT';
+        return { id: w.id, number: w.number, date: w.date, createdAt: w.createdAt, kind: 'labour', typeKey: tk, head: w.type === 'Wages' ? 'Salaries & Wages' : w.type === 'Advance' ? 'Labour Advance' : 'Wages Payable',
+          labourId: w.labourId, who: nameOf('labours', w.labourId), mode: w.mode, bankId: w.bankId, gst: 0, total: w.type === 'Wages' ? w.paid : w.amount, isLabour: true, isIn: false, desc: w.period || w.description };
+      }));
       function apply() {
-        var k = $('#fkind').val(), from = $('#from').val(), to = $('#to').val(), h = $('#fhead').val(), q = $('#q').val().trim();
-        var rows = DB.all('incomeExpenses').filter(function (r) {
-          return (!k || r.kind === k) && (!from || r.date >= from) && (!to || r.date <= to) && (!h || r.head === h) &&
-            PP.matches(q, [r.number, r.description, r.head, nameOf('parties', r.partyId)]);
+        var k = $('#fkind').val(), from = $('#from').val(), to = $('#to').val(), h = $('#fhead').val(), lb = $('#flab').val(), q = $('#q').val().trim();
+        var rows = all.filter(function (r) {
+          return (!k || r.kind === k) && (!from || r.date >= from) && (!to || r.date <= to) && (!h || r.head === h) && (!lb || r.labourId === lb) &&
+            PP.matches(q, [r.number, r.desc, r.head, r.who]);
         }).sort(function (a, b) { return (b.date + b.createdAt).localeCompare(a.date + a.createdAt); });
-        var inc = 0, exp = 0;
-        rows.forEach(function (r) { if (r.kind === 'income') inc += r.amount; else exp += r.amount; });
+        var inc = 0, exp = 0, wag = 0;
+        rows.forEach(function (r) { if (r.kind === 'income') inc += r.total; else if (r.kind === 'expense') exp += r.total; else wag += r.total; });
         $('#totals').html('<div class="pp-kv-strip"><div><div class="k">Income</div><div class="v pp-amount-cr">' + PP.fmt.money(inc) + '</div></div><div><div class="k">Expenses</div><div class="v pp-amount-dr">' + PP.fmt.money(exp) + '</div></div>' +
-          '<div><div class="k">Net</div><div class="v">' + PP.fmt.money(inc - exp) + '</div></div></div>');
+          '<div><div class="k">Wages &amp; advances paid</div><div class="v pp-amount-dr">' + PP.fmt.money(wag) + '</div></div></div>');
         table.setRows(rows);
       }
       $p.on('input change', '.pp-toolbar input, .pp-toolbar select', apply);
       apply();
     },
+
     form: function (rec, kind) {
       var $p = $('#pp-page');
       if (!PP.Auth.can('accounts.manage')) { $p.html(PP.accessDeniedHtml()); return; }
       if (PP.qs('action') === 'edit' && !rec) { $p.html(notFound('Entry', 'income-expenses.html')); return; }
       kind = rec ? rec.kind : kind;
-      var r = rec || { date: PP.today(), mode: 'Cash' };
+      var r = rec || { date: PP.today(), mode: 'Cash', gstRate: 0 };
       var label = kind === 'income' ? 'Income' : 'Expense';
       var title = (rec ? 'Edit ' : 'New ') + label + ' Entry';
-      $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Accounts' }, { label: 'Income & Expense Entries', href: 'accounts/income-expenses.html' }, { label: title }] }));
+      $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Accounts' }, { label: 'Income, Expense & Wages', href: 'accounts/income-expenses.html' }, { label: title }] }));
       var heads = DB.all('heads').filter(function (h) { return h.kind === kind; }).map(function (h) {
         return { value: h.name, label: h.name + (h.auto ? ' — posted automatically from weighing slips' : ''), disabled: !!h.auto };
       });
       $p.append('<form id="ieForm" class="pp-form-narrow" novalidate><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-' + (kind === 'income' ? 'plus' : 'dash') + '-circle"></i></span><h2>' + label + ' details</h2>' +
         (rec ? '<span class="ms-auto pp-num small text-muted">' + PP.esc(rec.number) + '</span>' : '<span class="ms-auto pp-num small text-muted">Number assigned on save</span>') + '</div><div class="card-body"><div class="row g-3">' +
         PP.field({ name: 'date', label: 'Date', type: 'date', required: true, col: 'col-sm-6' }, r.date) +
-        PP.field({ name: 'head', label: label + ' Head', type: 'select', required: true, options: heads, col: 'col-sm-6' }, r.head) +
-        PP.field({ name: 'amount', label: 'Amount', type: 'money', required: true, col: 'col-sm-6', placeholder: '0.00' }, r.amount) +
+        PP.field({ name: 'head', label: label + ' Head', type: 'select', required: true, options: heads, col: 'col-sm-6', help: kind === 'expense' ? '<span id="wageHint"></span>' : '' }, r.head) +
+        PP.field({ name: 'amount', label: 'Amount (before GST)', type: 'money', required: true, col: 'col-sm-4', placeholder: '0.00' }, r.amount) +
+        PP.field({ name: 'gstRate', label: 'GST', type: 'select', required: true, options: gstOptions(r.gstRate || 0), placeholderOption: false, col: 'col-sm-4', help: '<a href="' + PP.url('masters/gst-rates.html') + '">GST rates master</a>' }, String(r.gstRate || 0)) +
+        '<div class="col-sm-4"><div class="pp-calc h-100 py-2"><div class="pp-calc-label">Total</div><div class="pp-calc-value fs-5" id="ieTotal">₹0.00</div><div class="pp-calc-formula" id="ieGst"></div></div></div>' +
         PP.field({ name: 'partyId', label: 'Party (optional)', type: 'select', options: PP.options('parties', { include: r.partyId }), placeholderOption: 'No party', col: 'col-sm-6' }, r.partyId) +
+        '<div class="col-sm-6"></div>' +
         modeFields(r) +
         PP.field({ name: 'description', label: 'Description', type: 'textarea', col: 'col-12', placeholder: 'What is this ' + label.toLowerCase() + ' for?', required: true }, r.description) +
         '</div></div></div><div class="pp-form-actions"><a class="btn btn-light" href="' + (rec ? '?view=' + rec.id : '?') + '">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save ' + label.toLowerCase() + '</button></div></form>');
       bindModeToggle();
+      function calc() {
+        var a = Number($('#f_amount').val()) || 0, g = Number($('#f_gstRate').val()) || 0, gst = PP.round2(a * g / 100);
+        $('#ieTotal').text(PP.fmt.money(a + gst));
+        $('#ieGst').text(g ? 'Includes GST ' + PP.fmt.money(gst) + (kind === 'income' ? ' (output)' : ' (input credit)') : 'No GST');
+        $('#wageHint').html($('#f_head').val() === 'Salaries & Wages' ? 'Paying a factory labour? Use <a href="?action=labour&type=Wages">Wages entry</a> so it shows in the labour\'s statement.' : '');
+      }
+      $('#ieForm').on('input change', '#f_amount, #f_gstRate, #f_head', calc);
+      calc();
       $('#ieForm').validate({
         rules: {
           amount: { required: true, number: true, positive: true },
@@ -366,7 +419,8 @@
         submitHandler: function () {
           if (!PP.Auth.check('accounts.manage', 'save income or expense entries')) return false;
           var d = PP.formData($('#ieForm'));
-          var out = { kind: kind, date: d.date, head: d.head, partyId: d.partyId || null, amount: PP.round2(d.amount), mode: d.mode,
+          var amt = PP.round2(d.amount), g = Number(d.gstRate) || 0;
+          var out = { kind: kind, date: d.date, head: d.head, partyId: d.partyId || null, amount: amt, gstRate: g, gstAmount: PP.round2(amt * g / 100), mode: d.mode,
             bankId: PP.modeNeedsBank(d.mode) ? d.bankId : null, description: d.description, createdBy: PP.Auth.user().id };
           var saved = rec ? DB.update('incomeExpenses', rec.id, out)
             : DB.insert('incomeExpenses', $.extend(out, { number: PP.nextNumber(kind === 'income' ? 'INC' : 'EXP', d.date, 'incomeExpenses', 'number') }));
@@ -376,18 +430,22 @@
         }
       });
     },
+
     view: function (r) {
       var $p = $('#pp-page');
       if (!r) { $p.html(notFound('Entry', 'income-expenses.html')); return; }
       var can = PP.Auth.can('accounts.manage');
       var label = r.kind === 'income' ? 'Income' : 'Expense';
+      var gst = Number(r.gstAmount) || 0;
       $p.html(PP.pageHeader({ title: r.number, subtitle: label + ' · ' + PP.fmt.date(r.date),
-        crumbs: [{ label: 'Accounts' }, { label: 'Income & Expense Entries', href: 'accounts/income-expenses.html' }, { label: r.number }],
+        crumbs: [{ label: 'Accounts' }, { label: 'Income, Expense & Wages', href: 'accounts/income-expenses.html' }, { label: r.number }],
         actions: '<button class="btn btn-primary" id="printBtn" type="button"><i class="bi bi-printer"></i> Print</button>' +
           (can ? '<a class="btn btn-light" href="?action=edit&id=' + r.id + '"><i class="bi bi-pencil"></i> Edit</a><button class="btn btn-outline-danger" id="delBtn" type="button"><i class="bi bi-trash"></i> Delete</button>' : '') }));
       var bank = DB.get('banks', r.bankId);
-      $p.append('<div class="pp-paper pp-form-narrow">' + voucherDoc({ title: label + ' Voucher', number: r.number, date: r.date, amount: r.amount, sign2: r.kind === 'income' ? 'Received by' : 'Paid by',
-        rows: [[label + ' Head', PP.esc(r.head)], ['Party', PP.esc(nameOf('parties', r.partyId)) || '—'], ['Payment Mode', PP.esc(r.mode) + (bank ? ' · ' + PP.esc(bankLabel(bank)) : '')], ['Description', PP.esc(r.description)]] }) + '</div>');
+      var rows = [[label + ' Head', PP.esc(r.head)], ['Party', PP.esc(nameOf('parties', r.partyId)) || '—'], ['Payment Mode', PP.esc(r.mode) + (bank ? ' · ' + PP.esc(bankLabel(bank)) : '')]];
+      if (gst) rows.push(['Taxable value', PP.fmt.money(r.amount)], ['GST ' + r.gstRate + '%', PP.fmt.money(gst)]);
+      rows.push(['Description', PP.esc(r.description)]);
+      $p.append('<div class="pp-paper pp-form-narrow">' + voucherDoc({ title: label + ' Voucher', number: r.number, date: r.date, amount: PP.round2(r.amount + gst), sign2: r.kind === 'income' ? 'Received by' : 'Paid by', rows: rows }) + '</div>');
       $('#printBtn').on('click', function () { window.print(); });
       $('#delBtn').on('click', function () {
         if (!PP.Auth.check('accounts.manage', 'delete entries')) return;
@@ -395,6 +453,131 @@
           L.unpost(r.kind, r.id);
           DB.remove('incomeExpenses', r.id);
           PP.go('accounts/income-expenses.html', label + ' ' + r.number + ' deleted.');
+        } });
+      });
+    },
+
+    /* ----- wages / advance / pending wages ----- */
+    labourForm: function (rec, type) {
+      var $p = $('#pp-page');
+      if (!PP.Auth.can('accounts.manage')) { $p.html(PP.accessDeniedHtml()); return; }
+      if (PP.qs('action') === 'wedit' && !rec) { $p.html(notFound('Entry', 'income-expenses.html')); return; }
+      type = rec ? rec.type : (PP.LABOUR_ENTRY_TYPES[type] ? type : 'Wages');
+      var r = rec || { date: PP.today(), mode: 'Cash', labourId: PP.qs('labour'), type: type };
+      var title = rec ? 'Edit ' + rec.number : 'Wages / Advance Entry';
+      $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Accounts' }, { label: 'Income, Expense & Wages', href: 'accounts/income-expenses.html' }, { label: title }],
+        subtitle: 'Updates the labour\'s statement and the day book.' }));
+      var labOpts = PP.options('labours', { include: r.labourId, label: function (l) { return l.name + ' · ' + ((DB.get('departments', l.departmentId) || {}).name || ''); } });
+      $p.append('<form id="lwForm" novalidate><div class="row g-3"><div class="col-lg-8"><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-cash-stack"></i></span><h2>Entry details</h2>' +
+        '<span class="ms-auto pp-num small text-muted">' + (rec ? PP.esc(rec.number) : 'Number assigned on save') + '</span></div><div class="card-body"><div class="row g-3">' +
+        PP.field({ name: 'type', label: 'Entry type', type: 'radio', required: true, col: 'col-12', options: [{ value: 'Wages', label: 'Wages' }, { value: 'Advance', label: 'Advance' }, { value: 'Settlement', label: 'Pay pending wages' }] }, type) +
+        PP.field({ name: 'labourId', label: 'Labour', type: 'select', required: true, options: labOpts, col: 'col-sm-6' }, r.labourId) +
+        PP.field({ name: 'date', label: 'Date', type: 'date', required: true, col: 'col-sm-6' }, r.date) +
+        PP.field({ name: 'period', label: 'Wage period', col: 'col-sm-6 js-wages', placeholder: 'e.g. Week ending 06 Dec 2026' }, r.period) +
+        PP.field({ name: 'gross', label: 'Wages earned', type: 'money', required: true, col: 'col-sm-6 js-wages', placeholder: '0.00' }, r.gross) +
+        PP.field({ name: 'recovery', label: 'Less advance recovered', type: 'money', col: 'col-sm-6 js-wages', placeholder: '0.00', help: '<span id="advHint"></span>' }, r.recovery || '') +
+        PP.field({ name: 'paid', label: 'Paid now', type: 'money', required: true, col: 'col-sm-6 js-wages', placeholder: '0.00', help: '<span id="dueHint"></span>' }, r.paid) +
+        PP.field({ name: 'amount', label: 'Amount', type: 'money', required: true, col: 'col-sm-6 js-amount', placeholder: '0.00', help: '<span id="amtHint"></span>' }, r.amount) +
+        '<div class="col-sm-6 js-amount"></div>' +
+        modeFields(r) +
+        PP.field({ name: 'description', label: 'Remarks (optional)', type: 'textarea', col: 'col-12', placeholder: 'e.g. Festival advance' }, r.description) +
+        '</div></div></div></div><div class="col-lg-4"><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-person-workspace"></i></span><h2>Labour balance</h2></div><div class="card-body" id="labCheck"></div></div></div></div>' +
+        '<div class="pp-form-actions"><a class="btn btn-light" href="' + (rec ? '?wview=' + rec.id : '?') + '">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save entry</button></div></form>');
+      bindModeToggle();
+      var paidTouched = !!rec;
+      function before() {
+        var id = $('#f_labourId').val();
+        if (!id) return 0;
+        var b = L.labourBalance(id);
+        if (rec && rec.labourId === id) L.bySource('labour', rec.id).forEach(function (e) { b -= e.labourDebit - e.labourCredit; });
+        return PP.round2(b);
+      }
+      function n(id) { return Number($(id).val()) || 0; }
+      function sync() {
+        var t = $('[name=type]:checked').val();
+        $('.js-wages').toggleClass('d-none', t !== 'Wages');
+        $('.js-amount').toggleClass('d-none', t === 'Wages');
+        var b = before(), adv = Math.max(0, b), due = Math.max(0, -b);
+        if (t === 'Wages' && !paidTouched) $('#f_paid').val(Math.max(0, PP.round2(n('#f_gross') - n('#f_recovery'))) || '');
+        var effect, after;
+        if (t === 'Wages') { after = b + n('#f_paid') - n('#f_gross'); effect = '−' + PP.fmt.money(n('#f_gross')) + ' earned, +' + PP.fmt.money(n('#f_paid')) + ' paid'; }
+        else { after = b + n('#f_amount'); effect = '+' + PP.fmt.money(n('#f_amount')) + (t === 'Advance' ? ' advance' : ' paid'); }
+        $('#advHint').text(adv ? 'Advance outstanding: ' + PP.fmt.money(adv) : 'No advance outstanding');
+        var left = PP.round2(n('#f_gross') - n('#f_recovery') - n('#f_paid'));
+        $('#dueHint').text(left > 0 ? PP.fmt.money(left) + ' will stay as wages due' : '');
+        $('#amtHint').text(t === 'Settlement' ? (due ? 'Wages due now: ' + PP.fmt.money(due) : 'No wages due for this labour') : '');
+        $('#labCheck').html(!$('#f_labourId').val() ? '<p class="small text-muted mb-0">Select a labour.</p>' :
+          '<dl class="pp-dl small mb-0"><dt>Before</dt><dd class="text-end">' + PP.labourBalanceHtml(b) + '</dd><dt>This entry</dt><dd class="text-end pp-num">' + effect + '</dd>' +
+          '<dt class="fw-bold text-body">After</dt><dd class="text-end fw-bold">' + PP.labourBalanceHtml(after) + '</dd></dl>' +
+          '<a class="small d-block mt-2" href="' + PP.url('masters/labours.html?id=' + $('#f_labourId').val()) + '">Open statement</a>');
+      }
+      $('#lwForm').on('change input', '[name=type], #f_labourId, #f_gross, #f_recovery, #f_amount', sync);
+      $('#lwForm').on('input', '#f_paid', function () { paidTouched = true; sync(); });
+      sync();
+      var v = $('#lwForm').validate({
+        rules: {
+          bankId: bankRule,
+          gross: { required: true, number: true, positive: true },
+          recovery: { number: true, nonNegative: true, custom: { fn: function (val) {
+            var adv = Math.max(0, before());
+            if (Number(val) > adv) return 'Only ' + PP.fmt.money(adv) + ' advance is outstanding.';
+            if (Number(val) > n('#f_gross')) return 'Recovery cannot be more than the wages earned.';
+            return true;
+          } } },
+          paid: { required: true, number: true, nonNegative: true, custom: { fn: function (val) {
+            var max = PP.round2(n('#f_gross') - n('#f_recovery'));
+            return Number(val) <= max ? true : 'Paid now cannot be more than wages minus recovery (' + PP.fmt.money(max) + ').';
+          } } },
+          amount: { required: true, number: true, positive: true, custom: { fn: function (val) {
+            if ($('[name=type]:checked').val() !== 'Settlement') return true;
+            var due = Math.max(0, -before());
+            return Number(val) <= due ? true : 'Only ' + PP.fmt.money(due) + ' is due to this labour. Use Advance to pay more.';
+          } } }
+        },
+        submitHandler: function () {
+          if (!PP.Auth.check('accounts.manage', 'save wage entries')) return false;
+          var d = PP.formData($('#lwForm'));
+          var out = { type: d.type, labourId: d.labourId, date: d.date, mode: d.mode, bankId: PP.modeNeedsBank(d.mode) ? d.bankId : null, description: d.description };
+          if (d.type === 'Wages') $.extend(out, { period: d.period, gross: PP.round2(d.gross), recovery: PP.round2(d.recovery || 0), paid: PP.round2(d.paid), amount: 0 });
+          else $.extend(out, { amount: PP.round2(d.amount), gross: 0, recovery: 0, paid: 0, period: '' });
+          if (d.type === 'Wages' && !out.paid) { out.mode = 'Cash'; out.bankId = null; }
+          var saved = rec ? DB.update('labourEntries', rec.id, out)
+            : DB.insert('labourEntries', $.extend(out, { number: PP.nextNumber(PP.LABOUR_ENTRY_TYPES[d.type].prefix, d.date, 'labourEntries', 'number'), createdBy: PP.Auth.user().id }));
+          L.postLabourEntry(saved);
+          PP.go('accounts/income-expenses.html?wview=' + saved.id, saved.number + ' saved. ' + nameOf('labours', saved.labourId) + ': ' + PP.labourBalanceText(L.labourBalance(saved.labourId)) + '.');
+          return false;
+        }
+      });
+      $('#lwForm').on('change', '[name=type]', function () { v.resetForm(); $('#lwForm .is-invalid').removeClass('is-invalid'); });
+    },
+
+    labourView: function (w) {
+      var $p = $('#pp-page');
+      if (!w) { $p.html(notFound('Entry', 'income-expenses.html')); return; }
+      var can = PP.Auth.can('accounts.manage');
+      var lab = DB.get('labours', w.labourId) || {};
+      var label = PP.LABOUR_ENTRY_TYPES[w.type].label;
+      $p.html(PP.pageHeader({ title: w.number, subtitle: label + ' · ' + PP.esc(lab.name) + ' · ' + PP.fmt.date(w.date),
+        crumbs: [{ label: 'Accounts' }, { label: 'Income, Expense & Wages', href: 'accounts/income-expenses.html' }, { label: w.number }],
+        actions: '<button class="btn btn-primary" id="printBtn" type="button"><i class="bi bi-printer"></i> Print</button>' +
+          '<a class="btn btn-light" href="' + PP.url('masters/labours.html?id=' + lab.id) + '"><i class="bi bi-file-earmark-text"></i> Labour statement</a>' +
+          (can ? '<a class="btn btn-light" href="?action=wedit&id=' + w.id + '"><i class="bi bi-pencil"></i> Edit</a><button class="btn btn-outline-danger" id="delBtn" type="button"><i class="bi bi-trash"></i> Delete</button>' : '') }));
+      var bank = DB.get('banks', w.bankId);
+      var rows = [['Labour', PP.esc(lab.name) + ' <small>' + PP.esc((DB.get('departments', lab.departmentId) || {}).name || '') + '</small>']];
+      if (w.type === 'Wages') {
+        rows.push(['Wage period', PP.esc(w.period) || '—'], ['Wages earned', PP.fmt.money(w.gross)], ['Less advance recovered', PP.fmt.money(w.recovery || 0)]);
+        var left = PP.round2(w.gross - (w.recovery || 0) - w.paid);
+        if (left > 0) rows.push(['Left as wages due', PP.fmt.money(left)]);
+      }
+      rows.push(['Payment Mode', PP.esc(w.mode) + (bank ? ' · ' + PP.esc(bankLabel(bank)) : '')], ['Remarks', PP.esc(w.description) || '—'], ['Labour balance now', PP.labourBalanceHtml(L.labourBalance(lab.id))]);
+      $p.append('<div class="pp-paper pp-form-narrow">' + voucherDoc({ title: label + ' Voucher', number: w.number, date: w.date, amount: w.type === 'Wages' ? w.paid : w.amount, sign2: 'Received by (labour)', rows: rows }) + '</div>');
+      $('#printBtn').on('click', function () { window.print(); });
+      $('#delBtn').on('click', function () {
+        if (!PP.Auth.check('accounts.manage', 'delete wage entries')) return;
+        PP.confirmInline($(this), { text: 'Delete ' + w.number + '? The labour statement and day book will be updated.', onConfirm: function () {
+          L.unpost('labour', w.id);
+          DB.remove('labourEntries', w.id);
+          PP.go('accounts/income-expenses.html', w.number + ' deleted.');
         } });
       });
     }

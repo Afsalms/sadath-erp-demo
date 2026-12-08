@@ -319,3 +319,21 @@ window.PP = window.PP || {};
     return values.some(function (v) { return String(v || '').toLowerCase().indexOf(q) !== -1; });
   };
 })(window.PP, jQuery);
+
+/* ---------- labour / party helpers shared by masters & accounts ---------- */
+(function (PP) {
+  'use strict';
+  PP.labourBalanceText = function (b) {
+    b = PP.round2(b);
+    if (!b) return 'Settled';
+    return PP.fmt.money(Math.abs(b)) + (b > 0 ? ' Advance' : ' Wages due');
+  };
+  PP.labourBalanceHtml = function (b) {
+    b = PP.round2(b);
+    return '<span class="pp-num ' + (b > 0 ? 'pp-amount-dr' : b < 0 ? 'pp-amount-cr' : '') + '">' + PP.esc(PP.labourBalanceText(b)) + '</span>';
+  };
+  PP.partyCategoryLabel = function (p) {
+    var s = PP.DB.get('supplierCategories', p.supplierCategoryId), c = PP.DB.get('customerCategories', p.customerCategoryId);
+    return [s ? 'Supplier · ' + s.name : '', c ? 'Customer · ' + c.name : ''].filter(Boolean).map(PP.esc).join('<br>');
+  };
+})(window.PP);

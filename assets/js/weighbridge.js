@@ -25,6 +25,8 @@
       this.images = {};
       this.render();
       this.bind();
+      this.gstTouched = !!slip;
+      if (!slip) this.defaultGst();
       this.recalc();
       if (slip) this.loadImages();
     },
@@ -71,6 +73,7 @@
         PP.field({ name: 'charge', label: 'Weighbridge Charge', type: 'money', required: true, col: 'col-sm-6', placeholder: '0.00' }, s.charge !== undefined ? s.charge : 120) +
         PP.field({ name: 'chargeMode', label: 'Charge Collection', type: 'radio', required: true, col: 'col-sm-6', options: [{ value: 'Cash', label: 'Paid in cash' }, { value: 'Party', label: 'Add to party account' }],
           help: 'Recorded as “Income From Weighbridge”.' }, s.chargeMode || 'Cash') +
+        '<div class="col-12 pp-hint" id="chargeGstHint"></div>' +
         '</div></div></div>';
 
       var purchase = '<div class="card pp-card d-none" id="purchaseCard"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-calculator"></i></span><h2 id="purchaseTitle">Purchase calculation</h2><span class="badge text-bg-primary pp-badge ms-auto">Own company purchase</span></div><div class="card-body"><div class="row g-3">' +
@@ -78,8 +81,12 @@
         PP.field({ name: 'rate', label: 'Rate (₹ per kg)', type: 'number', required: true, col: 'col-sm-6 col-lg-3', min: 0, step: '0.01', placeholder: '0.00' }, s.scenario ? s.rate : '') +
         PP.field({ name: 'unionCharge', label: 'Union Charge', type: 'money', required: true, col: 'col-sm-6 col-lg-3 js-wood', placeholder: '0.00' }, s.scenario === 'WOOD' ? s.unionCharge : '') +
         PP.field({ name: 'teaCharge', label: 'Tea Charge', type: 'money', required: true, col: 'col-sm-6 col-lg-3 js-wood', placeholder: '0.00' }, s.scenario === 'WOOD' ? s.teaCharge : '') +
+        PP.field({ name: 'gstRate', label: 'GST on purchase', type: 'select', required: true, col: 'col-sm-6 col-lg-3', placeholderOption: false,
+          options: PP.gstRateOptions(s.scenario ? s.gstRate || 0 : null),
+          help: '<span id="gstHint"></span>' }, s.scenario ? String(s.gstRate || 0) : '') +
         '<div class="col-12"><div class="pp-calc" id="netRateBox"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-end"><div><div class="pp-calc-label">Net Rate (payable to party)</div><div class="pp-calc-value" id="netRate">₹0.00</div></div>' +
-        '<div class="pp-calc-formula text-md-end" id="netRateFormula"></div></div></div></div>' +
+        '<div class="pp-calc-formula text-md-end" id="netRateFormula"></div></div>' +
+        '<div class="d-flex flex-wrap justify-content-between gap-2 border-top mt-2 pt-2 small" id="gstLine"></div></div></div>' +
         '</div></div></div>';
 
       var images = '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-camera"></i></span><h2>Images</h2><span class="small text-muted ms-auto">All four are required · JPG/PNG, up to 10 MB each</span></div><div class="card-body"><div class="pp-image-grid">' +
@@ -128,8 +135,19 @@
       return {
         gross: gross, tare: tare, net: net, charge: num($('#f_charge').val()) || 0,
         deduction: num($('#f_deduction').val()) || 0, rate: num($('#f_rate').val()) || 0,
-        unionCharge: num($('#f_unionCharge').val()) || 0, teaCharge: num($('#f_teaCharge').val()) || 0
+        unionCharge: num($('#f_unionCharge').val()) || 0, teaCharge: num($('#f_teaCharge').val()) || 0,
+        gstRate: Number($('#f_gstRate').val()) || 0
       };
+    },
+
+    /** Default purchase GST: category rate when the supplier has a GSTIN, otherwise 0. */
+    defaultGst: function () {
+      if (this.gstTouched) return;
+      var cat = DB.get('categories', $('#f_categoryId').val()) || {};
+      var party = DB.get('parties', $('#f_partyId').val()) || {};
+      var rate = party.gstin && PP.Gst.registered() ? Number(cat.gstRate || 0) : 0;
+      $('#f_gstRate').val(String(rate));
+      $('#gstHint').text(!party.id ? '' : party.gstin ? 'Supplier GSTIN ' + party.gstin + (PP.Gst.isInterState(party.id) ? ' · IGST' : ' · CGST + SGST') : 'Supplier has no GSTIN — usually no GST');
     },
 
     recalc: function () {
@@ -157,10 +175,18 @@
         }
         $('#netRateFormula').html('<div class="fw-semibold">' + def.formula + '</div><div class="pp-num">' + f + '</div>');
         this.netRate = nr;
+        var taxable = PP.Gst.slipTaxable(sc, { net: v.net || 0, deduction: v.deduction, rate: v.rate });
+        this.taxable = taxable;
+        this.gstAmount = PP.round2(taxable * v.gstRate / 100);
+        $('#gstLine').html('<span>GST ' + v.gstRate + '% on goods value ' + PP.fmt.money(taxable) + ' = <b class="pp-num">' + PP.fmt.money(this.gstAmount) + '</b></span>' +
+          '<span>Total payable to party <b class="pp-num fs-6">' + PP.fmt.money(nr + this.gstAmount) + '</b></span>');
       } else {
         $card.addClass('d-none');
-        this.netRate = 0;
+        this.netRate = 0; this.taxable = 0; this.gstAmount = 0;
       }
+      var wbr = PP.Gst.wbRate();
+      var cs = PP.Gst.splitInclusive(v.charge, wbr);
+      $('#chargeGstHint').html(wbr ? '<i class="bi bi-receipt me-1"></i>Charge includes GST ' + wbr + '%: taxable ' + PP.fmt.money(cs.taxable) + ' + GST ' + PP.fmt.money(cs.gst) : 'No GST on weighbridge charges (company GSTIN not set).');
       this.preview(sc, v);
     },
 
@@ -173,7 +199,7 @@
         (mode === 'Party' ? 'Charged to ' + (party ? PP.esc(party.name) : 'the party') + '’s account' : 'Cash received at the weighbridge') + '</div></div><div class="pp-num fw-semibold">' + PP.fmt.money(v.charge) + '</div></div>');
       if (sc) {
         rows.push('<div class="d-flex justify-content-between gap-2 py-2 border-bottom"><div><div class="fw-semibold small">Payable to party · Purchase – ' + PP.PURCHASE_SCENARIOS[sc].label + '</div><div class="small text-muted">' +
-          (party ? PP.esc(party.name) : 'Select a party') + '</div></div><div class="pp-num fw-semibold pp-amount-cr">' + PP.fmt.money(this.netRate) + '</div></div>');
+          (party ? PP.esc(party.name) : 'Select a party') + (this.gstAmount ? ' · incl. GST ' + PP.fmt.money(this.gstAmount) : '') + '</div></div><div class="pp-num fw-semibold pp-amount-cr">' + PP.fmt.money(this.netRate + (this.gstAmount || 0)) + '</div></div>');
         var stockQty = Math.max(0, sc === 'WOOD' ? (v.net || 0) - v.deduction : (v.net || 0));
         rows.push('<div class="d-flex justify-content-between gap-2 py-2 border-bottom"><div><div class="fw-semibold small">Stock in · ' +
           PP.esc(PP.Stock.label($('#f_categoryId').val(), $('#f_subcategoryId').val() || null)) + '</div><div class="small text-muted">' +
@@ -215,8 +241,9 @@
       var $form = $('#slipForm');
       var thenAction = 'view';
 
-      $form.on('change', '#f_categoryId', function () { self.fillSubcategories(); self.recalc(); });
-      $form.on('change', '#f_companyId, #f_partyId, [name=chargeMode]', function () { self.recalc(); });
+      $form.on('change', '#f_categoryId', function () { self.fillSubcategories(); self.defaultGst(); self.recalc(); });
+      $form.on('change', '#f_companyId, #f_partyId, [name=chargeMode]', function () { self.defaultGst(); self.recalc(); });
+      $form.on('change', '#f_gstRate', function () { self.gstTouched = true; self.recalc(); });
       $form.on('input change', '#f_gross, #f_tare, #f_charge, #f_deduction, #f_rate, #f_unionCharge, #f_teaCharge', function () {
         self.recalc();
         var v = $form.validate();
@@ -319,6 +346,12 @@
         images: { front: true, back: true, gross: true, tare: true }
       };
       rec.netRate = PP.calcNetRate(sc, rec);
+      rec.gstRate = sc ? v.gstRate : 0;
+      rec.taxable = sc ? PP.Gst.slipTaxable(sc, rec) : 0;
+      rec.gstAmount = sc ? PP.round2(rec.taxable * rec.gstRate / 100) : 0;
+      rec.totalPayable = PP.round2(rec.netRate + rec.gstAmount);
+      rec.chargeGstRate = PP.Gst.wbRate();
+      rec.chargeGst = PP.Gst.splitInclusive(rec.charge, rec.chargeGstRate).gst;
 
       var writes = PP.Images.SLOTS.filter(function (sl) { return self.images[sl.key] && self.images[sl.key].changed; })
         .map(function (sl) { return PP.Images.put(id + ':' + sl.key, self.images[sl.key].blob); });
@@ -481,15 +514,17 @@
         row('Vehicle Number', PP.esc(veh.number) + ' <small>' + PP.esc(veh.type || '') + '</small>') + row('Category', PP.esc(cat.name)) +
         row('Subcategory', sub ? PP.esc(sub.name) : '—') + row('Trade Union', PP.esc(nameOf('unions', s.unionId))) + row('Operator', PP.esc(s.createdByName));
       var right = row('Gross Weight', PP.fmt.kg(s.gross)) + row('Tare Weight', PP.fmt.kg(s.tare)) + row('Net Weight', PP.fmt.kg(s.net), true) +
-        row('Weighbridge Charge', PP.fmt.money(s.charge) + ' <small>(' + (s.chargeMode === 'Party' ? 'on account' : 'cash') + ')</small>');
+        row('Weighbridge Charge', PP.fmt.money(s.charge) + ' <small>(' + (s.chargeMode === 'Party' ? 'on account' : 'cash') + (s.chargeGst ? ' · incl. GST ' + s.chargeGstRate + '% ' + PP.fmt.money(s.chargeGst) : '') + ')</small>');
       var calc = '';
       if (s.scenario) {
         if (s.scenario === 'WOOD') {
           var payW = s.net - s.deduction;
           calc = row('Deduction', PP.fmt.kg(s.deduction)) + row('Payable Weight', PP.fmt.kg(payW)) + row('Rate', PP.fmt.money(s.rate) + ' / kg') +
             row('Amount', PP.fmt.money(payW * s.rate)) + row('Union Charge', '− ' + PP.fmt.money(s.unionCharge)) + row('Tea Charge', '− ' + PP.fmt.money(s.teaCharge)) + row('Net Rate', PP.fmt.money(s.netRate), true);
+          if (s.gstAmount) calc += row('GST ' + s.gstRate + '%', PP.fmt.money(s.gstAmount)) + row('Total Payable', PP.fmt.money(s.totalPayable), true);
         } else {
           calc = row('Rate', PP.fmt.money(s.rate) + ' / kg') + row('Net Rate', PP.fmt.money(s.netRate), true);
+          if (s.gstAmount) calc += row('GST ' + s.gstRate + '%', PP.fmt.money(s.gstAmount)) + row('Total Payable', PP.fmt.money(s.totalPayable), true);
         }
         calc = '<div class="slip-section-title">Purchase calculation · ' + PP.PURCHASE_SCENARIOS[s.scenario].label + '</div><table class="slip-table">' + calc + '</table>';
       }

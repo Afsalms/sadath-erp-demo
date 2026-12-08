@@ -17,36 +17,86 @@
 
   function slipsUsing(field, id) { return DB.where('slips', function (s) { return s[field] === id; }).length; }
 
+  /** Name + status masters (supplier/customer categories, departments). */
+  function simpleMaster(o) {
+    var usedIn = o.usedIn || 'parties';
+    function used(id) { return DB.where(usedIn, function (r) { return r[o.field] === id; }).length; }
+    return {
+      title: o.title + (o.title.indexOf('Master') === -1 ? ' Master' : ''), singular: o.singular, coll: o.coll, page: o.page, icon: o.icon, perm: 'masters.manage', subtitle: o.subtitle,
+      fields: [{ name: 'name', label: o.singular + ' Name', placeholder: o.example, required: true }, STATUS],
+      rules: function () { return { name: { required: true, maxlength: 40, unique: { coll: o.coll, field: 'name', exceptId: currentId, message: 'This name already exists.' } } }; },
+      search: function (r) { return [r.name]; },
+      columns: function () {
+        return [
+          { label: 'Name', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>' + (r.system ? ' <span class="badge text-bg-light pp-badge">Default</span>' : ''); } },
+          { label: usedIn === 'labours' ? 'Labours' : 'Parties', cls: 'text-end', render: function (r) { return used(r.id); } },
+          { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
+        ];
+      },
+      toRecord: function (d) { return { name: d.name, status: d.status }; },
+      inUse: used,
+      viewRows: function (r) {
+        var list = DB.where(usedIn, function (x) { return x[o.field] === r.id; }).map(function (x) {
+          return '<a href="' + PP.url('masters/' + usedIn + '.html?id=' + x.id) + '">' + PP.esc(x.name) + '</a>';
+        });
+        return [['Name', PP.esc(r.name)], ['Status', PP.statusBadge(r.status)], [usedIn === 'labours' ? 'Labours' : 'Parties', list.join(', ') || '<span class="text-muted">None yet</span>']];
+      }
+    };
+  }
+
   /* ---------------------------------------------------------------- config */
   var ENTITIES = {
     parties: {
       title: 'Party Master', singular: 'Party', coll: 'parties', icon: 'people', perm: 'masters.manage',
       subtitle: 'Customers and suppliers. A party can be both.',
-      fields: [
-        { name: 'name', label: 'Party Name', placeholder: 'e.g. Joseph Mathew Timbers', required: true },
-        { name: 'phone', label: 'Phone Number', type: 'tel', placeholder: '10-digit mobile, e.g. 9847012345', required: true },
-        { name: 'type', label: 'Party Type', type: 'radio', options: ['Customer', 'Supplier', 'Both'], default: 'Supplier', required: true, col: 'col-md-6' },
-        STATUS,
-        { name: 'openingBalance', label: 'Opening Balance', type: 'money', default: '0', required: true, col: 'col-md-4', help: 'Enter 0 if nothing was outstanding.' },
-        { name: 'openingType', label: 'Opening Balance Type', type: 'radio', options: ['Receivable', 'Payable'], default: 'Payable', required: true, col: 'col-md-4' },
-        { name: 'openingDate', label: 'Opening Balance Date', type: 'date', required: true, col: 'col-md-4' },
-        { name: 'address', label: 'Address', type: 'textarea', placeholder: 'Street, place, district – PIN', col: 'col-12', required: true }
-      ],
+      fields: function (rec) {
+        return [
+          { name: 'name', label: 'Party Name', placeholder: 'e.g. Joseph Mathew Timbers', required: true },
+          { name: 'phone', label: 'Phone Number', type: 'tel', placeholder: '10-digit mobile, e.g. 9847012345', required: true },
+          { name: 'type', label: 'Party Type', type: 'radio', options: ['Customer', 'Supplier', 'Both'], default: 'Supplier', required: true, col: 'col-md-6' },
+          STATUS,
+          { name: 'supplierCategoryId', label: 'Supplier Category', type: 'select', col: 'col-md-6 js-supplier', options: PP.options('supplierCategories', { include: rec && rec.supplierCategoryId }), placeholderOption: 'Select supplier category…' },
+          { name: 'customerCategoryId', label: 'Customer Category', type: 'select', col: 'col-md-6 js-customer', options: PP.options('customerCategories', { include: rec && rec.customerCategoryId }), placeholderOption: 'Select customer category…' },
+          { name: 'gstin', label: 'GSTIN (optional)', placeholder: 'e.g. 32ABCDE1234F1Z5', attrs: ' style="text-transform:uppercase" autocomplete="off" maxlength="15"', help: 'Leave blank for unregistered parties. GST on purchases defaults to 0 without a GSTIN.' },
+          { name: 'openingBalance', label: 'Opening Balance', type: 'money', default: '0', required: true, col: 'col-md-4', help: 'Enter 0 if nothing was outstanding.' },
+          { name: 'openingType', label: 'Opening Balance Type', type: 'radio', options: ['Receivable', 'Payable'], default: 'Payable', required: true, col: 'col-md-4' },
+          { name: 'openingDate', label: 'Opening Balance Date', type: 'date', required: true, col: 'col-md-4' },
+          { name: 'address', label: 'Address', type: 'textarea', placeholder: 'Street, place, district – PIN', col: 'col-12', required: true }
+        ];
+      },
+      formReady: function ($form) {
+        function sync() {
+          var t = $('[name=type]:checked').val();
+          $('.js-supplier').toggleClass('d-none', t === 'Customer');
+          $('.js-customer').toggleClass('d-none', t === 'Supplier');
+          $('.js-supplier .form-label').html('Supplier Category <span class="text-danger" aria-hidden="true">*</span>');
+          $('.js-customer .form-label').html('Customer Category <span class="text-danger" aria-hidden="true">*</span>');
+        }
+        $form.on('change', '[name=type]', sync);
+        sync();
+      },
       rules: function () {
         return {
           name: { required: true, minlength: 3, maxlength: 80, unique: { coll: 'parties', field: 'name', exceptId: currentId, message: 'A party with this name already exists.' } },
           phone: { required: true, phoneIN: true },
+          supplierCategoryId: { required: true },
+          customerCategoryId: { required: true },
+          gstin: { gstin: true, unique: { coll: 'parties', field: 'gstin', exceptId: currentId, message: 'Another party already has this GSTIN.' } },
           openingBalance: { required: true, number: true, nonNegative: true }
         };
       },
       defaults: function () { return { openingDate: '20' + PP.financialYear().slice(0, 2) + '-04-01' }; },
-      filters: [{ name: 'type', label: 'Party type', options: ['Customer', 'Supplier', 'Both'] }],
-      search: function (r) { return [r.name, r.phone, r.address]; },
+      filters: [{ name: 'type', label: 'Party type', options: ['Customer', 'Supplier', 'Both'] },
+        { name: 'supplierCategoryId', label: 'Supplier category', options: function () { return PP.options('supplierCategories'); } },
+        { name: 'customerCategoryId', label: 'Customer category', options: function () { return PP.options('customerCategories'); } }],
+      search: function (r) { return [r.name, r.phone, r.address, r.gstin]; },
       columns: function () {
         var cols = [
           { label: 'Party', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a><div class="small text-muted d-none d-md-block">' + PP.esc(r.address) + '</div>'; } },
           { label: 'Phone', render: function (r) { return '<span class="pp-num">' + PP.esc(r.phone) + '</span>'; } },
-          { label: 'Type', render: function (r) { return PP.esc(r.type); } }
+          { label: 'Type', render: function (r) { return PP.esc(r.type); } },
+          { label: 'Category', render: function (r) { return PP.partyCategoryLabel(r) || '<span class="text-muted">—</span>'; } },
+          { label: 'GSTIN', render: function (r) { return r.gstin ? '<span class="pp-num small">' + PP.esc(r.gstin) + '</span>' : '<span class="text-muted small">Unregistered</span>'; } }
         ];
         if (PP.Auth.can('accounts.view')) {
           cols.push({ label: 'Current Balance', cls: 'text-end', render: function (r) {
@@ -58,7 +108,9 @@
         return cols;
       },
       toRecord: function (d) {
-        return { name: d.name, phone: d.phone, type: d.type, openingBalance: PP.round2(d.openingBalance), openingType: d.openingType, openingDate: d.openingDate, address: d.address, status: d.status };
+        return { name: d.name, phone: d.phone, type: d.type, openingBalance: PP.round2(d.openingBalance), openingType: d.openingType, openingDate: d.openingDate, address: d.address, status: d.status,
+          supplierCategoryId: d.type !== 'Customer' ? d.supplierCategoryId : null, customerCategoryId: d.type !== 'Supplier' ? d.customerCategoryId : null,
+          gstin: (d.gstin || '').toUpperCase() };
       },
       inUse: function (id) {
         return slipsUsing('partyId', id) + DB.where('payments', function (p) { return p.partyId === id; }).length +
@@ -77,12 +129,15 @@
         { name: 'isOwn', label: 'Is Own Company', type: 'radio', options: ['No', 'Yes'], default: 'No', required: true,
           help: 'Selecting the own company on a weighing slip treats the load as a purchase.' },
         STATUS,
+        { name: 'gstin', label: 'GSTIN', placeholder: 'e.g. 32AAACP1234F1Z5', attrs: ' style="text-transform:uppercase" autocomplete="off" maxlength="15"',
+          help: 'For the own company this turns on GST: weighbridge charges and purchases use it, and its state decides CGST + SGST or IGST.' },
         { name: 'address', label: 'Address', type: 'textarea', col: 'col-12', placeholder: 'Street, place, district – PIN', required: true }
       ],
       rules: function () {
         return {
           name: { required: true, minlength: 3, maxlength: 80, unique: { coll: 'companies', field: 'name', exceptId: currentId, message: 'A company with this name already exists.' } },
           phone: { required: true, phoneIN: true },
+          gstin: { gstin: true },
           isOwn: { custom: { fn: function () {
             var own = $('[name=isOwn]:checked').val() === 'Yes';
             var active = $('[name=status]:checked').val() === 'Active';
@@ -104,9 +159,9 @@
         ];
       },
       toForm: function (r) { return $.extend({}, r, { isOwn: r.isOwn ? 'Yes' : 'No' }); },
-      toRecord: function (d) { return { name: d.name, phone: d.phone, isOwn: d.isOwn === 'Yes', address: d.address, status: d.status }; },
+      toRecord: function (d) { return { name: d.name, phone: d.phone, isOwn: d.isOwn === 'Yes', gstin: (d.gstin || '').toUpperCase(), address: d.address, status: d.status }; },
       inUse: function (id) { return slipsUsing('companyId', id); },
-      viewRows: function (r) { return [['Company Name', PP.esc(r.name)], ['Phone', PP.esc(r.phone)], ['Own Company', r.isOwn ? 'Yes — slips are treated as purchases' : 'No'], ['Address', PP.esc(r.address)], ['Status', PP.statusBadge(r.status)], ['Weighing slips', slipsUsing('companyId', r.id)]]; }
+      viewRows: function (r) { return [['Company Name', PP.esc(r.name)], ['Phone', PP.esc(r.phone)], ['Own Company', r.isOwn ? 'Yes — slips are treated as purchases' : 'No'], ['GSTIN', PP.esc(r.gstin) || '<span class="text-muted">Not registered</span>'], ['Address', PP.esc(r.address)], ['Status', PP.statusBadge(r.status)], ['Weighing slips', slipsUsing('companyId', r.id)]]; }
     },
 
     unions: {
@@ -167,6 +222,102 @@
       },
       inUse: function (id) { return slipsUsing('vehicleId', id); },
       viewRows: function (r) { return [['Vehicle Number', PP.esc(r.number)], ['Vehicle Type', PP.esc(r.type)], ['Number of Wheels', r.wheels], ['Status', PP.statusBadge(r.status)], ['Weighing slips', slipsUsing('vehicleId', r.id)]]; }
+    },
+
+    supplierCategories: simpleMaster({ coll: 'supplierCategories', page: 'supplier-categories', title: 'Supplier Category', singular: 'Supplier Category', icon: 'truck-flatbed',
+      subtitle: 'Groups suppliers for the payables report, e.g. Veneer, Wood, Face.', field: 'supplierCategoryId', example: 'e.g. Veneer' }),
+    customerCategories: simpleMaster({ coll: 'customerCategories', page: 'customer-categories', title: 'Customer Category', singular: 'Customer Category', icon: 'bag',
+      subtitle: 'Groups customers for the receivables report, e.g. Plywood, Waste.', field: 'customerCategoryId', example: 'e.g. Plywood' }),
+    departments: simpleMaster({ coll: 'departments', title: 'Labour Department', singular: 'Department', icon: 'diagram-3', usedIn: 'labours',
+      subtitle: 'Departments labours work in, e.g. Peeling, Press, Dryer, Driver.', field: 'departmentId', example: 'e.g. Peeling' }),
+
+    gstRates: {
+      title: 'GST Rates Master', singular: 'GST Rate', coll: 'gstRates', page: 'gst-rates', lower: 'GST rate', icon: 'percent', perm: 'masters.manage',
+      subtitle: 'Rates offered in every GST dropdown — purchase slips, weighbridge charges, income/expense entries and category defaults. Saved entries keep the rate they were saved with.',
+      fields: function (rec) {
+        var used = rec ? PP.gstRateUsage(rec.rate) : 0;
+        return [
+          { name: 'name', label: 'Name', placeholder: 'e.g. GST 18%', required: true },
+          { name: 'rate', label: 'Rate (%)', type: 'number', min: 0, step: '0.01', required: true, readonly: !!used, placeholder: 'e.g. 18',
+            help: used ? 'Used in ' + used + ' place' + (used === 1 ? '' : 's') + ', so the percentage is locked. Add a new rate instead.' : 'CGST and SGST are each half of this; IGST is the full rate.' },
+          { name: 'hsn', label: 'HSN / SAC codes (optional)', placeholder: 'e.g. 4403, 4412, 9973' },
+          STATUS,
+          { name: 'description', label: 'Used for (optional)', type: 'textarea', col: 'col-12', placeholder: 'e.g. Wood in rough, plywood, weighment services' }
+        ];
+      },
+      rules: function () {
+        return {
+          name: { required: true, maxlength: 40, unique: { coll: 'gstRates', field: 'name', exceptId: currentId, message: 'A GST rate with this name already exists.' } },
+          rate: { required: true, number: true, nonNegative: true, max: 100, unique: { coll: 'gstRates', field: 'rate', exceptId: currentId, normalise: function (v) { return String(Number(v)); }, message: 'This percentage already exists.' } }
+        };
+      },
+      search: function (r) { return [r.name, r.rate, r.hsn, r.description]; },
+      columns: function () {
+        return [
+          { label: 'Name', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>' + (r.system ? ' <span class="badge text-bg-light pp-badge">Default</span>' : ''); } },
+          { label: 'Rate', cls: 'text-end', render: function (r) { return '<span class="pp-num fw-semibold">' + PP.fmt.num(r.rate, r.rate % 1 ? 2 : 0) + '%</span>'; } },
+          { label: 'CGST + SGST', cls: 'text-end', render: function (r) { var h = r.rate / 2; return '<span class="pp-num small">' + PP.fmt.num(h, h % 1 ? 2 : 0) + '% + ' + PP.fmt.num(h, h % 1 ? 2 : 0) + '%</span>'; } },
+          { label: 'HSN / SAC', render: function (r) { return r.hsn ? '<span class="pp-num small">' + PP.esc(r.hsn) + '</span>' : '<span class="text-muted">—</span>'; } },
+          { label: 'Used for', render: function (r) { return '<span class="small">' + (PP.esc(r.description) || '—') + '</span>'; } },
+          { label: 'In use', cls: 'text-end', render: function (r) { return PP.gstRateUsage(r.rate); } },
+          { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
+        ];
+      },
+      sortKey: function (r) { return r.rate; },
+      toRecord: function (d, existing) {
+        var used = existing ? PP.gstRateUsage(existing.rate) : 0;
+        return { name: d.name, rate: used ? existing.rate : PP.round2(d.rate), hsn: d.hsn, description: d.description, status: d.status };
+      },
+      inUse: function (id) { var r = DB.get('gstRates', id); return r ? PP.gstRateUsage(r.rate) : 0; },
+      viewRows: function (r) {
+        var h = r.rate / 2, cats = DB.where('categories', function (c) { return Number(c.gstRate) === Number(r.rate); }).map(function (c) { return PP.esc(c.name); });
+        return [['Name', PP.esc(r.name)], ['Rate', PP.fmt.num(r.rate, r.rate % 1 ? 2 : 0) + '%'], ['Within Kerala', 'CGST ' + h + '% + SGST ' + h + '%'], ['Other states', 'IGST ' + r.rate + '%'],
+          ['HSN / SAC', PP.esc(r.hsn) || '—'], ['Used for', PP.esc(r.description) || '—'], ['Category default for', cats.join(', ') || '—'],
+          ['Weighbridge charges', Number(DB.setting('wbGstRate', 18)) === Number(r.rate) ? 'Yes — current weighbridge rate' : 'No'],
+          ['Times used', PP.gstRateUsage(r.rate)], ['Status', PP.statusBadge(r.status)]];
+      }
+    },
+
+    labours: {
+      title: 'Labour Master', singular: 'Labour', coll: 'labours', icon: 'person-workspace', perm: 'masters.manage',
+      subtitle: 'Factory workers paid wages. Each labour has a statement of wages, advances and payments.',
+      fields: function (rec) {
+        return [
+          { name: 'name', label: 'Labour Name', placeholder: 'Full name', required: true },
+          { name: 'phone', label: 'Phone Number (optional)', type: 'tel', placeholder: '10-digit mobile' },
+          { name: 'departmentId', label: 'Department', type: 'select', required: true, options: PP.options('departments', { include: rec && rec.departmentId }) },
+          STATUS,
+          { name: 'openingBalance', label: 'Opening Balance', type: 'money', default: '0', required: true, col: 'col-md-4', help: 'Enter 0 if nothing is outstanding.' },
+          { name: 'openingType', label: 'Opening Balance Type', type: 'radio', options: ['Advance', 'Wages due'], default: 'Advance', required: true, col: 'col-md-4',
+            help: 'Advance = labour owes us. Wages due = we owe the labour.' },
+          { name: 'openingDate', label: 'Opening Balance Date', type: 'date', required: true, col: 'col-md-4' }
+        ];
+      },
+      rules: function () {
+        return {
+          name: { required: true, minlength: 3, maxlength: 60, unique: { coll: 'labours', field: 'name', exceptId: currentId, message: 'A labour with this name already exists.' } },
+          phone: { phoneIN: true },
+          openingBalance: { required: true, number: true, nonNegative: true }
+        };
+      },
+      defaults: function () { return { openingDate: '20' + PP.financialYear().slice(0, 2) + '-04-01' }; },
+      filters: [{ name: 'departmentId', label: 'Department', options: function () { return PP.options('departments'); } }],
+      search: function (r) { return [r.name, r.phone]; },
+      columns: function () {
+        var cols = [
+          { label: 'Labour', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>'; } },
+          { label: 'Department', render: function (r) { return PP.esc((DB.get('departments', r.departmentId) || {}).name); } },
+          { label: 'Phone', render: function (r) { return r.phone ? '<span class="pp-num">' + PP.esc(r.phone) + '</span>' : '<span class="text-muted">—</span>'; } }
+        ];
+        if (PP.Auth.can('accounts.view')) cols.push({ label: 'Balance', cls: 'text-end', render: function (r) { return PP.labourBalanceHtml(PP.Ledger.labourBalance(r.id)); } });
+        cols.push({ label: 'Status', render: function (r) { return PP.statusBadge(r.status); } });
+        return cols;
+      },
+      toRecord: function (d) {
+        return { name: d.name, phone: d.phone, departmentId: d.departmentId, openingBalance: PP.round2(d.openingBalance), openingType: d.openingType, openingDate: d.openingDate, status: d.status };
+      },
+      inUse: function (id) { return DB.where('labourEntries', function (w) { return w.labourId === id; }).length; },
+      view: function (r) { return labourView(r); }
     },
 
     employees: {
@@ -282,7 +433,7 @@
           if (v && !(f.test ? f.test(r, v) : String(r[f.name]) === v)) return false;
         }
         return PP.matches(q, cfg.search(r));
-      }).sort(function (a, b) { return String(a.name || a.number).localeCompare(String(b.name || b.number)); });
+      }).sort(cfg.sortKey ? function (a, b) { return cfg.sortKey(a) - cfg.sortKey(b); } : function (a, b) { return String(a.name || a.number).localeCompare(String(b.name || b.number)); });
       table.setRows(rows);
     }
     $p.on('input change', '#q, select', apply);
@@ -296,7 +447,7 @@
     if (id && !rec) { $p.html(notFound(cfg)); return; }
     var data = rec ? (cfg.toForm ? cfg.toForm(rec) : rec) : $.extend({}, cfg.defaults ? cfg.defaults() : {});
     var title = (rec ? 'Edit ' : 'Add ') + cfg.singular;
-    $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Masters' }, { label: cfg.title, href: 'masters/' + cfg.coll + '.html' }, { label: title }] }));
+    $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Masters' }, { label: cfg.title, href: 'masters/' + (cfg.page || cfg.coll) + '.html' }, { label: title }] }));
     var fields = fieldsOf(cfg, rec);
     $p.append('<form id="masterForm" class="pp-form-narrow" novalidate><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-' + cfg.icon + '"></i></span><h2>' + PP.esc(cfg.singular) + ' details</h2></div>' +
       '<div class="card-body"><div class="row g-3">' + fields.map(function (f) { return PP.field(f, data[f.name]); }).join('') + '</div></div></div>' +
@@ -308,19 +459,20 @@
       rules: cfg.rules ? cfg.rules() : {},
       messages: cfg.messages || {},
       submitHandler: function () {
-        if (!PP.Auth.check(cfg.perm, 'save ' + cfg.singular.toLowerCase() + ' records')) return false;
+        if (!PP.Auth.check(cfg.perm, 'save ' + (cfg.lower || cfg.singular.toLowerCase()) + ' records')) return false;
         var d = PP.formData($form);
         var out = cfg.toRecord(d, rec);
         var saved;
         if (rec) saved = DB.update(cfg.coll, rec.id, out);
         else saved = DB.insert(cfg.coll, out);
         if (cfg.afterSave) cfg.afterSave(saved);
-        PP.go('masters/' + cfg.coll + '.html?id=' + saved.id, cfg.singular + (rec ? ' updated.' : ' created.'));
+        PP.go('masters/' + (cfg.page || cfg.coll) + '.html?id=' + saved.id, cfg.singular + (rec ? ' updated.' : ' created.'));
         return false;
       }
     });
     // re-validate dependent rules
     $form.on('change', '[name=status]', function () { if ($('[name=isOwn]').length) $form.validate().element('[name=isOwn]:first'); });
+    if (cfg.formReady) cfg.formReady($form, rec);
     $form.find('input:not([type=radio]):visible:first').trigger('focus');
   }
 
@@ -352,19 +504,19 @@
         }
       }
       DB.update(cfg.coll, rec.id, { status: next });
-      PP.go('masters/' + cfg.coll + '.html?id=' + rec.id, cfg.singular + ' marked ' + next.toLowerCase() + '.');
+      PP.go('masters/' + (cfg.page || cfg.coll) + '.html?id=' + rec.id, cfg.singular + ' marked ' + next.toLowerCase() + '.');
     });
     $('#delRec').on('click', function () {
       var $b = $(this);
       if (!PP.Auth.check(cfg.perm, 'delete records')) return;
       var used = cfg.inUse ? cfg.inUse(rec.id) : 0;
-      if (used) { PP.toast('This ' + cfg.singular.toLowerCase() + ' is used in ' + used + ' transaction(s) and cannot be deleted. Mark it Inactive instead.', 'warning'); return; }
+      if (used) { PP.toast('This ' + (cfg.lower || cfg.singular.toLowerCase()) + ' is used in ' + used + ' transaction(s) and cannot be deleted. Mark it Inactive instead.', 'warning'); return; }
       var can = cfg.canDelete ? cfg.canDelete(rec) : true;
       if (can !== true) { PP.toast(can, 'danger'); return; }
       PP.confirmInline($b, { text: 'Delete permanently?', onConfirm: function () {
         if (!PP.Auth.check(cfg.perm, 'delete records')) return;
         DB.remove(cfg.coll, rec.id);
-        PP.go('masters/' + cfg.coll + '.html', cfg.singular + ' deleted.');
+        PP.go('masters/' + (cfg.page || cfg.coll) + '.html', cfg.singular + ' deleted.');
       } });
     });
   }
@@ -376,7 +528,7 @@
     var name = rec.name || rec.number;
     $p.html(PP.pageHeader({
       title: name, subtitle: PP.statusBadge(rec.status),
-      crumbs: [{ label: 'Masters' }, { label: cfg.title, href: 'masters/' + cfg.coll + '.html' }, { label: name }],
+      crumbs: [{ label: 'Masters' }, { label: cfg.title, href: 'masters/' + (cfg.page || cfg.coll) + '.html' }, { label: name }],
       actions: detailActions(cfg, rec)
     }));
     if (cfg.view) { $p.append(cfg.view(rec)); if (cfg.afterView) cfg.afterView(rec); }
@@ -404,6 +556,7 @@
     }
     html += '<div class="row g-3"><div class="col-lg-5"><div class="card pp-card h-100"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-person"></i></span><h2>Basic information</h2></div><div class="card-body"><dl class="pp-dl">' +
       '<dt>Party Name</dt><dd>' + PP.esc(p.name) + '</dd><dt>Phone</dt><dd>' + PP.esc(p.phone) + '</dd><dt>Party Type</dt><dd>' + PP.esc(p.type) + '</dd>' +
+      '<dt>Category</dt><dd>' + (PP.partyCategoryLabel(p) || '—') + '</dd><dt>GSTIN</dt><dd>' + (p.gstin ? '<span class="pp-num">' + PP.esc(p.gstin) + '</span>' + (PP.Gst.isInterState(p.id) ? ' <span class="badge text-bg-light pp-badge">Interstate</span>' : '') : 'Unregistered') + '</dd>' +
       '<dt>Opening Balance</dt><dd>' + PP.fmt.money(p.openingBalance) + ' ' + PP.esc(p.openingType) + '</dd><dt>Opening Date</dt><dd>' + PP.fmt.date(p.openingDate) + '</dd>' +
       '<dt>Address</dt><dd>' + PP.esc(p.address) + '</dd><dt>Status</dt><dd>' + PP.statusBadge(p.status) + '</dd></dl>' +
       (canAcc ? '<a class="btn btn-outline-primary w-100 mt-3" href="' + PP.url('accounts/party-statements.html?id=' + p.id) + '"><i class="bi bi-file-earmark-text"></i> Open party statement</a>' : '') +
@@ -436,6 +589,65 @@
       t.render();
     }, 0);
     return html;
+  }
+
+  /* ---------------------------------------------------------------- labour details + statement */
+  function labourView(l) {
+    var canAcc = PP.Auth.can('accounts.view'), canEntry = PP.Auth.can('accounts.manage');
+    var dep = DB.get('departments', l.departmentId) || {};
+    var html = '<div class="row g-3"><div class="col-lg-4"><div class="card pp-card h-100"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-person-workspace"></i></span><h2>Basic information</h2></div><div class="card-body"><dl class="pp-dl">' +
+      '<dt>Name</dt><dd>' + PP.esc(l.name) + '</dd><dt>Department</dt><dd>' + PP.esc(dep.name) + '</dd><dt>Phone</dt><dd>' + (PP.esc(l.phone) || '—') + '</dd>' +
+      '<dt>Opening</dt><dd>' + PP.fmt.money(l.openingBalance) + ' ' + PP.esc(l.openingType) + '<br><span class="small text-muted">' + PP.fmt.date(l.openingDate) + '</span></dd><dt>Status</dt><dd>' + PP.statusBadge(l.status) + '</dd></dl>' +
+      (canEntry ? '<div class="d-grid gap-2 mt-3">' +
+        '<a class="btn btn-primary" href="' + PP.url('accounts/income-expenses.html?action=labour&type=Wages&labour=' + l.id) + '"><i class="bi bi-cash-stack"></i> Enter wages</a>' +
+        '<a class="btn btn-light border" href="' + PP.url('accounts/income-expenses.html?action=labour&type=Advance&labour=' + l.id) + '"><i class="bi bi-arrow-up-right-circle"></i> Give advance</a>' +
+        '<a class="btn btn-light border" href="' + PP.url('accounts/income-expenses.html?action=labour&type=Settlement&labour=' + l.id) + '"><i class="bi bi-check2-circle"></i> Pay pending wages</a></div>' : '') +
+      '</div></div></div><div class="col-lg-8">';
+    if (canAcc) {
+      html += '<div id="labSummary" class="mb-3"></div><div id="labPrintHead"></div><div class="card pp-card"><div class="card-header"><h2 class="me-auto">Statement</h2>' +
+        '<div class="pp-toolbar"><div><label class="form-label" for="lfrom">From</label><input class="form-control" type="date" id="lfrom"></div><div><label class="form-label" for="lto">To</label><input class="form-control" type="date" id="lto"></div>' +
+        '<div class="d-flex gap-2 align-items-end"><button class="btn btn-light border" type="button" id="labCsv"><i class="bi bi-download"></i> CSV</button><button class="btn btn-light border" type="button" id="labPrint"><i class="bi bi-printer"></i> Print</button></div></div></div><div id="labTbl"></div></div>';
+    } else {
+      html += '<div class="card pp-card">' + PP.emptyHtml({ icon: 'lock', title: 'Statement needs accounts access' }) + '</div>';
+    }
+    html += '</div></div>';
+    if (canAcc) setTimeout(function () { renderLabourStatement(l); $('#lfrom, #lto').on('change', function () { renderLabourStatement(l); }); $('#labPrint').on('click', function () { window.print(); }); }, 0);
+    return html;
+  }
+
+  function renderLabourStatement(l) {
+    var from = $('#lfrom').val(), to = $('#lto').val();
+    var all = PP.Ledger.labourEntries(l.id), bf = PP.Ledger.labourOpening(l), bal, rows = [], dr = 0, cr = 0, wages = 0, adv = 0, paid = 0;
+    all.forEach(function (e) { if (from && e.date < from) bf += e.labourDebit - e.labourCredit; });
+    bal = bf;
+    all.forEach(function (e) {
+      if ((from && e.date < from) || (to && e.date > to)) return;
+      bal += e.labourDebit - e.labourCredit; dr += e.labourDebit; cr += e.labourCredit;
+      wages += e.labourCredit;
+      if (e.type === 'ADVANCE') adv += e.labourDebit; else paid += e.labourDebit;
+      rows.push({ e: e, bal: PP.round2(bal) });
+    });
+    var cur = PP.Ledger.labourBalance(l.id);
+    $('#labSummary').html('<div class="pp-kv-strip"><div><div class="k">Current balance</div><div class="v">' + PP.labourBalanceHtml(cur) + '</div></div>' +
+      '<div><div class="k">Wages earned</div><div class="v">' + PP.fmt.money(wages) + '</div></div><div><div class="k">Wages paid</div><div class="v">' + PP.fmt.money(paid) + '</div></div>' +
+      '<div><div class="k">Advances given</div><div class="v">' + PP.fmt.money(adv) + '</div></div></div>');
+    var own = PP.Gst.ownCompany();
+    $('#labPrintHead').html('<div class="print-only mb-2"><b>' + PP.esc(own.name || 'PlywoodPro') + '</b> · Labour statement · ' + PP.esc(l.name) + ' (' + PP.esc((DB.get('departments', l.departmentId) || {}).name) + ')' + (from || to ? ' · ' + (from ? PP.fmt.date(from) : '…') + ' to ' + (to ? PP.fmt.date(to) : 'today') : '') + '</div>');
+    $('#labTbl').html('<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th>Details</th><th class="text-end">Paid / Advance (Dr)</th><th class="text-end">Wages earned (Cr)</th><th class="text-end">Balance</th></tr></thead><tbody>' +
+      '<tr class="row-opening"><td data-label="Date">' + PP.fmt.date(from || l.openingDate) + '</td><td class="td-primary">' + (from && from > l.openingDate ? 'Balance brought forward' : 'Opening balance') + '</td><td class="td-empty-mobile"></td><td class="td-empty-mobile"></td><td class="td-empty-mobile"></td><td class="td-empty-mobile"></td><td class="text-end pp-num fw-semibold" data-label="Balance">' + PP.labourBalanceHtml(bf) + '</td></tr>' +
+      rows.map(function (r) {
+        var e = r.e;
+        return '<tr><td data-label="Date" class="text-nowrap">' + PP.fmt.date(e.date) + '</td><td class="td-primary"><a class="pp-num" href="' + PP.url(PP.Ledger.sourceLink(e)) + '">' + PP.esc(e.ref) + '</a></td>' +
+          '<td data-label="Type"><span class="pp-type-badge text-bg-' + PP.ENTRY_TYPES[e.type].cls + '">' + PP.ENTRY_TYPES[e.type].label + '</span></td><td data-label="Details" class="small">' + PP.esc(e.description) + '</td>' +
+          '<td data-label="Paid / Advance" class="text-end pp-num pp-amount-dr">' + PP.fmt.amt(e.labourDebit) + '</td><td data-label="Wages earned" class="text-end pp-num pp-amount-cr">' + PP.fmt.amt(e.labourCredit) + '</td>' +
+          '<td data-label="Balance" class="text-end pp-num fw-semibold">' + PP.labourBalanceHtml(r.bal) + '</td></tr>';
+      }).join('') + (rows.length ? '' : '<tr><td colspan="7" class="text-center text-muted py-4">No wages, advances or payments in this period.</td></tr>') +
+      '</tbody><tfoot><tr><td colspan="4" class="td-primary">Closing balance</td><td class="text-end pp-num" data-label="Total Dr">' + PP.fmt.money(dr) + '</td><td class="text-end pp-num" data-label="Total Cr">' + PP.fmt.money(cr) + '</td><td class="text-end pp-num" data-label="Closing">' + PP.labourBalanceHtml(bal) + '</td></tr></tfoot></table></div>' +
+      '<div class="pp-table-count">Balance shown as <b>Advance</b> (labour owes us) or <b>Wages due</b> (we owe the labour).</div>');
+    $('#labCsv').off('click').on('click', function () {
+      PP.downloadCsv('labour-statement-' + l.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.csv', ['Date', 'Reference', 'Type', 'Details', 'Paid/Advance', 'Wages earned', 'Balance'],
+        rows.map(function (r) { return [r.e.date, r.e.ref, PP.ENTRY_TYPES[r.e.type].label, r.e.description, r.e.labourDebit || '', r.e.labourCredit || '', PP.labourBalanceText(r.bal)]; }));
+    });
   }
 
   /* ---------------------------------------------------------------- generic page */
@@ -479,7 +691,7 @@
           if (st && c.status !== st && !shownSubs.length) return '';
           var used = slipsUsing('categoryId', c.id);
           return '<div class="col-md-6 col-xl-4"><div class="card pp-card h-100 pp-cat-card"><div class="card-header">' +
-            '<span class="pp-section-icon"><i class="bi bi-tag"></i></span><h2 class="me-auto">' + PP.esc(c.name) + '</h2>' +
+            '<span class="pp-section-icon"><i class="bi bi-tag"></i></span><h2 class="me-auto">' + PP.esc(c.name) + '</h2><span class="badge text-bg-light pp-badge" title="Default GST on purchases">GST ' + (c.gstRate || 0) + '%</span>' +
             (c.system ? '<span class="badge text-bg-light pp-badge" title="System default category"><i class="bi bi-lock-fill me-1"></i>System</span>' : '') + PP.statusBadge(c.status) + '</div>' +
             '<ul class="list-group list-group-flush">' + (shownSubs.length ? shownSubs.map(function (s) {
               return '<li class="list-group-item"><span>' + PP.esc(s.name) + (s.status !== 'Active' ? ' <span class="badge text-bg-secondary pp-badge">Inactive</span>' : '') + '</span>' +
@@ -523,6 +735,8 @@
         PP.field({ name: 'name', label: 'Category Name', required: true, readonly: c && c.system, placeholder: 'e.g. Veneer',
           help: c && c.system ? 'System default — the name is fixed because weighing-slip calculations depend on it.' : '' }, c && c.name) +
         PP.field(STATUS, c && c.status) +
+        PP.field({ name: 'gstRate', label: 'Default GST % on purchases', type: 'select', required: true, placeholderOption: false,
+          options: PP.gstRateOptions(c ? c.gstRate || 0 : 18), help: 'Used on own-company purchase slips when the supplier has a GSTIN. Confirm rates with your accountant.' }, String(c ? c.gstRate || 0 : 18)) +
         '<div class="col-12"><div class="form-text"><i class="bi bi-info-circle me-1"></i>System default: <b>' + (c && c.system ? 'Yes' : 'No') + '</b></div></div>' +
         '</div></div></div><div class="pp-form-actions"><a class="btn btn-light" href="?">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save category</button></div></form>');
       $('#catForm').validate({
@@ -530,8 +744,8 @@
         submitHandler: function () {
           if (!PP.Auth.check('masters.manage', 'save categories')) return false;
           var d = PP.formData($('#catForm'));
-          if (c) DB.update('categories', c.id, { name: c.system ? c.name : d.name, status: d.status });
-          else DB.insert('categories', { name: d.name, code: 'CUSTOM', system: false, status: d.status, sort: 50 });
+          if (c) DB.update('categories', c.id, { name: c.system ? c.name : d.name, status: d.status, gstRate: Number(d.gstRate) });
+          else DB.insert('categories', { name: d.name, code: 'CUSTOM', system: false, status: d.status, gstRate: Number(d.gstRate), sort: 50 });
           PP.go('masters/categories.html', 'Category saved.');
           return false;
         }

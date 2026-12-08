@@ -33,20 +33,55 @@
           (canAcc && PP.Auth.can('accounts.manage') ? '<a class="btn btn-light" href="' + PP.url('accounts/payments.html?action=new') + '"><i class="bi bi-box-arrow-up-right"></i> Payment</a><a class="btn btn-light" href="' + PP.url('accounts/receipts.html?action=new') + '"><i class="bi bi-box-arrow-in-down-left"></i> Receipt</a>' : '')
       }));
 
+      /* ---- 1. money position: payables, receivables, bank, net balance ---- */
+      if (canAcc) {
+        var tot = PP.Ledger.partyTotals();
+        var bankTotal = PP.Ledger.totalMoney(null, true);
+        var cash = PP.Ledger.accountBalance(PP.Ledger.CASH);
+        var lab = PP.Ledger.labourTotals();
+        var stockVal = PP.Auth.can('stock.view') || canAcc ? PP.Stock.totalValue() : 0;
+        var gstNet = PP.Ledger.gstNet();
+        var net = PP.round2(cash + bankTotal + tot.receivable + lab.advance + stockVal - tot.payable - lab.due - Math.max(0, gstNet) + Math.max(0, -gstNet));
+        var top = stat('arrow-up-right-circle', 'warn', 'Total Party Payables', PP.fmt.money(tot.payable), 'Owed to suppliers', 'accounts/outstanding.html?tab=payable') +
+          stat('arrow-down-left-circle', 'info', 'Total Party Receivables', PP.fmt.money(tot.receivable), 'Due from customers', 'accounts/outstanding.html?tab=receivable') +
+          stat('bank', 'grey', 'Total Bank Balance', PP.fmt.money(bankTotal), 'Cash in hand ' + PP.fmt.money(cash), 'accounts/banks.html');
+        top = top.replace(/col-sm-6 col-xl-4/g, 'col-sm-6 col-xl-3');
+        top += '<div class="col-sm-6 col-xl-3"><div class="card pp-card pp-net-card h-100"><div class="pp-stat"><span class="pp-stat-icon" style="background:rgba(255,255,255,.14);color:#fff"><i class="bi bi-wallet2"></i></span><div class="min-w-0">' +
+          '<div class="pp-stat-label">Net balance (company position)</div><div class="pp-stat-value">' + (net < 0 ? '−' : '') + PP.fmt.money(Math.abs(net)) + '</div>' +
+          '<button class="btn btn-sm p-0 text-white text-decoration-underline small border-0" type="button" data-bs-toggle="collapse" data-bs-target="#netBreak" aria-expanded="false" aria-controls="netBreak">How is this calculated?</button></div></div></div></div>';
+        function br(label, v, sign) { return '<div><span>' + label + '</span><b>' + sign + ' ' + PP.fmt.money(Math.abs(v)) + '</b></div>'; }
+        $p.append('<div class="row g-3 mb-2">' + top + '</div>' +
+          '<div class="collapse mb-3" id="netBreak"><div class="card pp-card pp-net-card"><div class="card-body"><div class="pp-net-break">' +
+          br('Cash in hand', cash, '+') + br('Bank balances', bankTotal, '+') + br('Receivable from parties', tot.receivable, '+') + br('Advances to labour', lab.advance, '+') +
+          br('Raw material stock value', stockVal, '+') + br('Payable to parties', tot.payable, '−') + br('Wages due to labour', lab.due, '−') +
+          (gstNet >= 0 ? br('GST payable (output − input)', gstNet, '−') : br('GST input credit', -gstNet, '+')) +
+          '<div><span>Net balance</span><b class="fs-6">' + (net < 0 ? '−' : '') + PP.fmt.money(Math.abs(net)) + '</b></div></div>' +
+          '<div class="small mt-2" style="color:#cfe3d7">What the business is worth from the figures recorded in PlywoodPro: money and stock it holds plus what it is owed, minus what it owes. Machinery, buildings and loans are not recorded here.</div></div></div></div>');
+      }
+
+      /* ---- 2. raw material stock with values ---- */
+      if (PP.Auth.can('stock.view')) {
+        var stockCats = DB.all('categories').filter(function (c) { return PP.STOCK_CODES.indexOf(c.code) !== -1; }).sort(function (a, b) { return (a.sort || 99) - (b.sort || 99); });
+        var totalKg = 0, totalVal = 0;
+        var cells = stockCats.map(function (c) {
+          var bal = PP.Stock.categoryBalance(c.id), val = PP.Stock.categoryValue(c.id);
+          totalKg += bal; totalVal += val;
+          var inToday = DB.where('stock', function (m) { return m.categoryId === c.id && m.date === today; }).reduce(function (a, m) { return a + m.qtyIn - m.qtyOut; }, 0);
+          return '<div><div class="k">' + PP.esc(c.name) + '</div><div class="v">' + PP.fmt.money(val) + '</div><div class="small text-muted">' + PP.fmt.kg(bal) + ' · avg ' + (bal ? PP.fmt.money(val / bal) : '—') + '/kg · today ' + (inToday >= 0 ? '+' : '−') + PP.fmt.kg(Math.abs(inToday)) + '</div></div>';
+        }).join('');
+        $p.append('<div class="card pp-card mb-3"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-box-seam"></i></span><h2>Raw material stock</h2>' +
+          '<span class="ms-auto small text-muted">Value at average purchase rate (excl. GST)</span><a class="small ms-2" href="' + PP.url('inventory/stock.html') + '">Stock summary</a></div>' +
+          '<div class="card-body"><div class="pp-kv-strip">' + cells + '<div style="background:var(--pp-green-50)"><div class="k">Total stock</div><div class="v">' + PP.fmt.money(totalVal) + '</div><div class="small text-muted">' + PP.fmt.kg(totalKg) + ' · ' + PP.fmt.num(totalKg / 1000, 2) + ' t</div></div></div></div></div>');
+      }
+
+      /* ---- 3. today at the weighbridge ---- */
       var cards = '';
       if (canSlips || PP.Auth.can('slips.create')) {
         cards += stat('journal-text', '', "Today's Weighing Slips", todays.length, slips.length + ' active slips in total', canSlips ? 'weighbridge/slips.html?from=' + today + '&to=' + today : null);
         cards += stat('speedometer2', 'info', "Today's Total Net Weight", PP.fmt.kg(todayNet), PP.fmt.num(todayNet / 1000, 2) + ' tonnes');
-        cards += stat('cash-coin', '', "Today's Weighbridge Income", PP.fmt.money(todayCharge), todays.filter(function (s) { return s.chargeMode === 'Party'; }).length + ' charged to party account');
+        cards += stat('cash-coin', '', "Today's Weighbridge Income", PP.fmt.money(todayCharge), todays.filter(function (s) { return s.chargeMode === 'Party'; }).length + ' charged to party account · incl. GST');
       }
-      if (canAcc) {
-        var tot = PP.Ledger.partyTotals();
-        var bankTotal = PP.Ledger.totalMoney(null, true);
-        cards += stat('arrow-up-right-circle', 'warn', 'Total Party Payables', PP.fmt.money(tot.payable), 'Owed to suppliers', 'accounts/party-statements.html');
-        cards += stat('arrow-down-left-circle', 'info', 'Total Party Receivables', PP.fmt.money(tot.receivable), 'Due from customers', 'accounts/party-statements.html');
-        cards += stat('bank', 'grey', 'Total Bank Balance', PP.fmt.money(bankTotal), 'Cash in hand ' + PP.fmt.money(PP.Ledger.accountBalance(PP.Ledger.CASH)), 'accounts/banks.html');
-      }
-      $p.append('<div class="row g-3 mb-3">' + cards + '</div>');
+      if (cards) $p.append('<div class="row g-3 mb-3">' + cards + '</div>');
 
       // charts + lists
       var html = '<div class="row g-3">';
@@ -57,16 +92,7 @@
       if (canAcc) {
         html += '<div class="col-lg-6 col-xl-4"><div class="card pp-card h-100"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-box-arrow-up-right"></i></span><h2>Recent payments</h2><a class="ms-auto small" href="' + PP.url('accounts/payments.html') + '">All</a></div><div id="recentPay"></div></div></div>';
         html += '<div class="col-lg-6 col-xl-4"><div class="card pp-card h-100"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-box-arrow-in-down-left"></i></span><h2>Recent receipts</h2><a class="ms-auto small" href="' + PP.url('accounts/receipts.html') + '">All</a></div><div id="recentRct"></div></div></div>';
-        html += '<div class="col-xl-4"><div class="card pp-card h-100"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-arrow-down-up"></i></span><h2>Today\'s income &amp; expenses</h2></div><div class="card-body" id="todayIE"></div></div></div>';
-      }
-      if (PP.Auth.can('stock.view')) {
-        var stockCats = DB.all('categories').filter(function (c) { return PP.STOCK_CODES.indexOf(c.code) !== -1; }).sort(function (a, b) { return (a.sort || 99) - (b.sort || 99); });
-        html += '<div class="col-12"><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-box-seam"></i></span><h2>Raw material stock</h2><a class="ms-auto small" href="' + PP.url('inventory/stock.html') + '">Stock summary</a></div>' +
-          '<div class="card-body"><div class="pp-kv-strip">' + stockCats.map(function (c) {
-            var bal = PP.Stock.categoryBalance(c.id);
-            var inToday = DB.where('stock', function (m) { return m.categoryId === c.id && m.date === today; }).reduce(function (a, m) { return a + m.qtyIn - m.qtyOut; }, 0);
-            return '<div><div class="k">' + PP.esc(c.name) + '</div><div class="v">' + PP.fmt.kg(bal) + '</div><div class="small text-muted">Today ' + (inToday >= 0 ? '+' : '−') + PP.fmt.kg(Math.abs(inToday)) + '</div></div>';
-          }).join('') + '</div></div></div></div>';
+        html += '<div class="col-xl-4"><div class="card pp-card h-100"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-arrow-down-up"></i></span><h2>Today\'s income &amp; expenses</h2><span class="ms-auto small text-muted">excl. GST</span></div><div class="card-body" id="todayIE"></div></div></div>';
       }
       html += '</div>';
       $p.append(html);
@@ -101,9 +127,9 @@
             { label: 'Amount', cls: 'text-end pp-num fw-semibold', render: function (v) { return PP.fmt.money(v.amount); } }
           ] }).render();
         });
-        var led = DB.where('ledger', function (e) { return e.date === today && (e.type === 'INCOME' || e.type === 'EXPENSE' || e.type === 'WB_INCOME'); });
+        var led = DB.where('ledger', function (e) { return e.date === today && ['INCOME', 'EXPENSE', 'WB_INCOME', 'WAGES'].indexOf(e.type) !== -1; });
         var inc = 0, exp = 0, wb = 0;
-        led.forEach(function (e) { if (e.type === 'EXPENSE') exp += e.debit; else if (e.type === 'WB_INCOME') wb += e.credit; else inc += e.credit; });
+        led.forEach(function (e) { if (e.type === 'EXPENSE' || e.type === 'WAGES') exp += e.plAmount; else if (e.type === 'WB_INCOME') wb += e.plAmount; else inc += e.plAmount; });
         var net = wb + inc - exp;
         $('#todayIE').html('<dl class="pp-dl mb-3"><dt>Weighbridge income</dt><dd class="text-end pp-num">' + PP.fmt.money(wb) + '</dd>' +
           '<dt>Other income</dt><dd class="text-end pp-num">' + PP.fmt.money(inc) + '</dd><dt>Expenses</dt><dd class="text-end pp-num">− ' + PP.fmt.money(exp) + '</dd>' +
