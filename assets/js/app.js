@@ -16,6 +16,10 @@ PP.pages = PP.pages || {};
 
   PP.NAV = [
     { key: 'dashboard', label: 'Dashboard', icon: 'grid-1x2', href: 'index.html', perm: 'dashboard.view' },
+    { group: 'Sales & Purchase', icon: 'cart3', items: [
+      { key: 'sales', label: 'Sales (Plywood)', icon: 'receipt', href: 'trade/sales.html', perm: 'sales.view' },
+      { key: 'purchases', label: 'Purchase (Raw Material)', icon: 'bag', href: 'trade/purchases.html', perm: 'purchase.view' }
+    ] },
     { group: 'Accounts', icon: 'calculator', items: [
       { key: 'statements', label: 'Party Statements', icon: 'file-earmark-text', href: 'accounts/party-statements.html', perm: 'accounts.view' },
       { key: 'daybook', label: 'Day Book', icon: 'book', href: 'accounts/day-book.html', perm: 'accounts.view' },
@@ -31,6 +35,12 @@ PP.pages = PP.pages || {};
       { key: 'stock', label: 'Stock Summary', icon: 'box-seam', href: 'inventory/stock.html', perm: 'stock.view' },
       { key: 'stock-movement', label: 'Stock Movement', icon: 'arrow-left-right', href: 'inventory/stock-movement.html', perm: 'stock.view' }
     ] },
+    { group: 'Production', icon: 'gear-wide-connected', items: [
+      { key: 'veneer-production', label: 'Veneer Production', icon: 'tree', href: 'production/veneer.html', perm: 'production.view' },
+      { key: 'veneer-bom', label: 'Veneer BOM', icon: 'diagram-2', href: 'production/veneer-bom.html', perm: 'production.view' },
+      { key: 'plywood-production', label: 'Plywood Production', icon: 'layers', href: 'production/plywood.html', perm: 'production.view' },
+      { key: 'bom', label: 'Plywood BOM', icon: 'diagram-3', href: 'production/bom.html', perm: 'production.view' }
+    ] },
     { group: 'Weighbridge', icon: 'speedometer2', items: [
       { key: 'slip-new', label: 'Create Weighing Slip', icon: 'plus-square', href: 'weighbridge/slip-form.html', perm: 'slips.create' },
       { key: 'slips', label: 'Weighing Slip Register', icon: 'journal-text', href: 'weighbridge/slips.html', perm: 'slips.view' }
@@ -44,6 +54,8 @@ PP.pages = PP.pages || {};
       { key: 'companies', label: 'Company Master', icon: 'building', href: 'masters/companies.html', perm: 'masters.view' },
       { key: 'gstRates', label: 'GST Rates', icon: 'percent', href: 'masters/gst-rates.html', perm: 'masters.view' },
       { key: 'categories', label: 'Category & Subcategory', icon: 'tags', href: 'masters/categories.html', perm: 'masters.view' },
+      { key: 'sizes', label: 'Size Master', icon: 'aspect-ratio', href: 'masters/sizes.html', perm: 'masters.view' },
+      { key: 'thicknesses', label: 'Thickness Master', icon: 'layers', href: 'masters/thicknesses.html', perm: 'masters.view' },
       { key: 'unions', label: 'Trade Union Master', icon: 'person-badge', href: 'masters/unions.html', perm: 'masters.view' },
       { key: 'vehicles', label: 'Vehicle Master', icon: 'truck', href: 'masters/vehicles.html', perm: 'masters.view' },
       { key: 'employees', label: 'Employee Master', icon: 'person-vcard', href: 'masters/employees.html', perm: 'masters.view' },
@@ -73,7 +85,7 @@ PP.pages = PP.pages || {};
         if (!items.length) return;
         var hasActive = items.some(function (i) { return i.key === active; });
         var open = groupOpen(n.group, hasActive);
-        var id = 'nav-' + n.group.toLowerCase();
+        var id = 'nav-' + n.group.toLowerCase().replace(/[^a-z0-9]+/g, '-');
         html += '<li class="pp-nav-group-li"><button class="pp-nav-group-btn" type="button" data-pp-group="' + PP.esc(n.group) + '" aria-expanded="' + open + '" aria-controls="' + id + '" title="' + PP.esc(n.group) + '">' +
           '<i class="bi bi-' + n.icon + ' pp-group-icon"></i><span>' + PP.esc(n.group) + '</span><i class="bi bi-chevron-down"></i></button>' +
           '<ul class="list-unstyled pp-nav-sub" id="' + id + '"' + (open ? '' : ' hidden') + '>' + items.map(function (i) { return navItem(i, active); }).join('') + '</ul></li>';
@@ -198,6 +210,10 @@ PP.pages = PP.pages || {};
       if (pageKey === 'login') { PP.pages.login.init(); return; }
       if (PP.Stock) PP.Stock.migrate();
       PP.ensureGstRates();
+      PP.ensureSizeMasters();
+      PP.ensureSystemCategories();
+      PP.ensureProductionMasters();
+      PP.ensureHsn();
       if (!PP.Auth.user()) { location.replace(PP.url('login.html')); return; }
       buildShell();
       var perm = document.body.getAttribute('data-perm');

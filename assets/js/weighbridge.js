@@ -144,11 +144,11 @@
     /** Default purchase GST: category rate when the supplier has a GSTIN, otherwise 0. */
     defaultGst: function () {
       if (this.gstTouched) return;
-      var cat = DB.get('categories', $('#f_categoryId').val()) || {};
+      var tax = PP.itemTax($('#f_categoryId').val(), $('#f_subcategoryId').prop('disabled') ? null : $('#f_subcategoryId').val());
       var party = DB.get('parties', $('#f_partyId').val()) || {};
-      var rate = party.gstin && PP.Gst.registered() ? Number(cat.gstRate || 0) : 0;
+      var rate = party.gstin && PP.Gst.registered() ? tax.gstRate : 0;
       $('#f_gstRate').val(String(rate));
-      $('#gstHint').text(!party.id ? '' : party.gstin ? 'Supplier GSTIN ' + party.gstin + (PP.Gst.isInterState(party.id) ? ' · IGST' : ' · CGST + SGST') : 'Supplier has no GSTIN — usually no GST');
+      $('#gstHint').text((tax.hsn ? 'HSN ' + tax.hsn + ' · ' : '') + (!party.id ? 'Default ' + tax.gstRate + '% from ' + tax.gstFrom : party.gstin ? 'Supplier GSTIN ' + party.gstin + (PP.Gst.isInterState(party.id) ? ' · IGST' : ' · CGST + SGST') : 'Supplier has no GSTIN — usually no GST'));
     },
 
     recalc: function () {
@@ -244,6 +244,7 @@
       var thenAction = 'view';
 
       $form.on('change', '#f_categoryId', function () { self.fillSubcategories(); self.defaultGst(); self.recalc(); });
+      $form.on('change', '#f_subcategoryId', function () { self.defaultGst(); self.recalc(); });
       $form.on('change', '#f_companyId, #f_partyId, [name=chargeMode]', function () { self.defaultGst(); self.recalc(); });
       $form.on('change', '#f_gstRate', function () { self.gstTouched = true; self.recalc(); });
       $form.on('input change', '#f_gross, #f_tare, #f_charge, #f_deduction, #f_rate, #f_unionCharge, #f_teaCharge', function () {
@@ -349,6 +350,7 @@
       };
       rec.netRate = PP.calcNetRate(sc, rec);
       rec.gstRate = sc ? v.gstRate : 0;
+      rec.hsn = PP.itemTax(rec.categoryId, rec.subcategoryId).hsn;
       rec.taxable = sc ? PP.Gst.slipTaxable(sc, rec) : 0;
       rec.gstAmount = sc ? PP.round2(rec.taxable * rec.gstRate / 100) : 0;
       rec.totalPayable = PP.round2(rec.netRate + rec.gstAmount);
@@ -513,7 +515,7 @@
       var sub = DB.get('subcategories', s.subcategoryId);
       function row(k, v, em) { return '<tr' + (em ? ' class="em"' : '') + '><th>' + k + '</th><td>' + v + '</td></tr>'; }
       var left = row('Company', PP.esc(co.name) + (coTag(co) ? ' <small>(' + coTag(co) + ')</small>' : '')) + row('Party', PP.esc(nameOf('parties', s.partyId))) +
-        row('Vehicle Number', PP.esc(veh.number) + ' <small>' + PP.esc(veh.type || '') + '</small>') + row('Category', PP.esc(cat.name)) +
+        row('Vehicle Number', PP.esc(veh.number) + ' <small>' + PP.esc(veh.type || '') + '</small>') + row('Category', PP.esc(cat.name) + (s.hsn ? ' <small>HSN ' + PP.esc(s.hsn) + '</small>' : '')) +
         row('Subcategory', sub ? PP.esc(sub.name) : '—') + row('Trade Union', PP.esc(nameOf('unions', s.unionId))) + row('Operator', PP.esc(s.createdByName));
       var right = row('Gross Weight', PP.fmt.kg(s.gross)) + row('Tare Weight', PP.fmt.kg(s.tare)) + row('Net Weight', PP.fmt.kg(s.net), true) +
         row('Weighbridge Charge', PP.fmt.money(s.charge) + ' <small>(' + (s.chargeMode === 'Party' ? 'on account' : 'cash') + (s.chargeGst ? ' · incl. GST ' + s.chargeGstRate + '% ' + PP.fmt.money(s.chargeGst) : '') + ')</small>');

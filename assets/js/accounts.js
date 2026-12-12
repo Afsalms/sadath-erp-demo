@@ -40,20 +40,6 @@
   function bankOptions(include) { return PP.options('banks', { include: include, labelKey: 'bankName', label: bankLabel }); }
 
   /** Indian-system amount in words (for vouchers). */
-  PP.amountInWords = function (amount) {
-    var ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
-    var tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-    function two(n) { return n < 20 ? ones[n] : tens[Math.floor(n / 10)] + (n % 10 ? ' ' + ones[n % 10] : ''); }
-    function three(n) { return (n >= 100 ? ones[Math.floor(n / 100)] + ' Hundred' + (n % 100 ? ' ' : '') : '') + (n % 100 ? two(n % 100) : ''); }
-    var rupees = Math.floor(amount), paise = Math.round((amount - rupees) * 100);
-    if (!rupees && !paise) return 'Zero Rupees Only';
-    var parts = [], cr = Math.floor(rupees / 10000000), lk = Math.floor(rupees / 100000) % 100, th = Math.floor(rupees / 1000) % 100, rest = rupees % 1000;
-    if (cr) parts.push(three(cr) + ' Crore');
-    if (lk) parts.push(two(lk) + ' Lakh');
-    if (th) parts.push(two(th) + ' Thousand');
-    if (rest) parts.push(three(rest));
-    return 'Rupees ' + (parts.join(' ') || 'Zero') + (paise ? ' and ' + two(paise) + ' Paise' : '') + ' Only';
-  };
 
   /** Printable voucher used for payments, receipts, income and expenses. */
   function voucherDoc(o) {
@@ -142,7 +128,7 @@
         actions: '<button class="btn btn-light" id="csvBtn" type="button"><i class="bi bi-download"></i> Download CSV</button><button class="btn btn-primary" id="printBtn" type="button"><i class="bi bi-printer"></i> Print statement</button>' +
           (PP.Auth.can('accounts.manage') ? '<a class="btn btn-light" href="payments.html?action=new&party=' + p.id + '"><i class="bi bi-box-arrow-up-right"></i> Payment</a><a class="btn btn-light" href="receipts.html?action=new&party=' + p.id + '"><i class="bi bi-box-arrow-in-down-left"></i> Receipt</a>' : '')
       }));
-      var typeOpts = ['WB_INCOME', 'PURCHASE', 'PAYMENT', 'RECEIPT'].map(function (k) { return '<option value="' + k + '">' + PP.ENTRY_TYPES[k].label + '</option>'; }).join('');
+      var typeOpts = ['SALES', 'WB_INCOME', 'PURCHASE', 'PAYMENT', 'RECEIPT'].map(function (k) { return '<option value="' + k + '">' + PP.ENTRY_TYPES[k].label + '</option>'; }).join('');
       $p.append('<div id="printHead"></div><div id="summary" class="mb-3"></div>' +
         '<div class="card pp-card"><div class="card-header"><div class="pp-toolbar w-100">' +
         '<div class="pp-grow"><label class="form-label" for="party">Party</label><select class="form-select" id="party">' + DB.all('parties').sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return '<option value="' + x.id + '"' + (x.id === p.id ? ' selected' : '') + '>' + PP.esc(x.name) + '</option>'; }).join('') + '</select></div>' +
@@ -184,14 +170,14 @@
       this.data = { rows: rows, openBal: PP.round2(bf), openLabel: openLabel, openDate: from || p.openingDate, dr: dr, cr: cr, closing: closing };
 
       // summary cards (totals over the selected period, by type)
-      var sum = { PURCHASE: 0, WB_INCOME: 0, PAYMENT: 0, RECEIPT: 0 };
+      var sum = { PURCHASE: 0, WB_INCOME: 0, SALES: 0, PAYMENT: 0, RECEIPT: 0 };
       all.forEach(function (e) { if ((!from || e.date >= from) && (!to || e.date <= to)) sum[e.type] += e.partyDebit + e.partyCredit; });
       var current = L.partyBalance(p.id);
       $('#summary').html('<div class="pp-kv-strip">' +
         '<div><div class="k">Party</div><div class="v" style="font-size:.95rem">' + PP.esc(p.name) + '</div><div class="small text-muted">' + PP.esc(p.type) + '</div></div>' +
         '<div><div class="k">Opening balance</div><div class="v">' + PP.fmt.balance(opening) + '</div><div class="small text-muted">' + PP.fmt.date(p.openingDate) + '</div></div>' +
-        '<div><div class="k">Total receivables</div><div class="v pp-amount-dr">' + PP.fmt.money(sum.WB_INCOME) + '</div><div class="small text-muted">Charges on account</div></div>' +
-        '<div><div class="k">Total payables</div><div class="v pp-amount-cr">' + PP.fmt.money(sum.PURCHASE) + '</div><div class="small text-muted">Purchases from slips</div></div>' +
+        '<div><div class="k">Total receivables</div><div class="v pp-amount-dr">' + PP.fmt.money(sum.WB_INCOME + sum.SALES) + '</div><div class="small text-muted">Sales and charges on account</div></div>' +
+        '<div><div class="k">Total payables</div><div class="v pp-amount-cr">' + PP.fmt.money(sum.PURCHASE) + '</div><div class="small text-muted">Purchases and slips</div></div>' +
         '<div><div class="k">Paid / Received</div><div class="v">' + PP.fmt.money(sum.PAYMENT) + ' / ' + PP.fmt.money(sum.RECEIPT) + '</div><div class="small text-muted">Payments / receipts</div></div>' +
         '<div><div class="k">Current balance</div><div class="v ' + (current > 0 ? 'pp-amount-dr' : current < 0 ? 'pp-amount-cr' : '') + '">' + PP.fmt.balance(current) + '</div><div class="small text-muted">' + PP.fmt.balanceLabel(current) + ' (all dates)</div></div></div>' +
         (t ? '<div class="small text-muted mt-2"><i class="bi bi-funnel me-1"></i>Filtered by type — the running balance still counts every transaction.</div>' : ''));

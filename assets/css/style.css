@@ -432,3 +432,17 @@ div.invalid-feedback[id$="-error"] { display: block; }
   .pp-co-switch .form-select { max-width: 46vw; font-size: .8rem; }
   .pp-co-single span { max-width: 40vw; font-size: .8rem; }
 }
+
+/* ---- Sales invoice / purchase document ---- */
+.trade-doc-wrap { max-width: 1000px; }
+.trade-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: .75rem 0; border-bottom: 1px solid var(--pp-grey-200); margin-bottom: .75rem; }
+.trade-parties .lbl { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--pp-grey-600, #6c757d); margin-bottom: .15rem; }
+.trade-lines { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.trade-lines th, .trade-lines td { padding: .45rem .5rem; border-bottom: 1px solid var(--pp-grey-200); vertical-align: top; }
+.trade-lines thead th { background: var(--pp-grey-50, #f6f7f6); font-size: .72rem; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
+.trade-foot { display: grid; grid-template-columns: 1fr minmax(240px, 320px); gap: 1rem; margin-top: .75rem; align-items: start; }
+.trade-totals { margin: 0; }
+@media (max-width: 575.98px) {
+  .trade-parties, .trade-foot { grid-template-columns: 1fr; }
+  .trade-lines { font-size: .78rem; }
+}

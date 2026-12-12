@@ -13,7 +13,7 @@ window.PP = window.PP || {};
   'use strict';
 
   var NS = 'pp_';
-  var DATA_VERSION = 7; // bump to force a re-seed after structural changes
+  var DATA_VERSION = 12; // bump to force a re-seed after structural changes
 
   /* ---------- helpers ---------- */
   PP.uid = function (prefix) {
@@ -38,7 +38,7 @@ window.PP = window.PP || {};
      carry `books` (the own company's id) and are only visible while that company is
      selected in the top bar. Each party keeps a separate opening balance
      per company (party.openings[companyId]). */
-  var SCOPED = { slips: 1, ledger: 1, stock: 1, stockAdjustments: 1, payments: 1, receipts: 1, incomeExpenses: 1, labourEntries: 1, banks: 1, labours: 1 };
+  var SCOPED = { slips: 1, ledger: 1, stock: 1, stockAdjustments: 1, payments: 1, receipts: 1, incomeExpenses: 1, labourEntries: 1, banks: 1, labours: 1, productions: 1, purchases: 1, sales: 1 };
   var SCOPED_SETTINGS = { cashOpening: 1, cashOpeningDate: 1 };
   var OPENING_FIELDS = ['openingBalance', 'openingType', 'openingDate'];
   var override = null;

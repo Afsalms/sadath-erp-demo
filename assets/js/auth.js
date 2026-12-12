@@ -25,6 +25,12 @@ window.PP = window.PP || {};
     { group: 'Weighbridge', key: 'slips.delete', label: 'Delete (void) weighing slips' },
     { group: 'Inventory', key: 'stock.view', label: 'View stock summary and movement' },
     { group: 'Inventory', key: 'stock.manage', label: 'Record stock adjustments' },
+    { group: 'Production', key: 'production.view', label: 'View production and BOMs' },
+    { group: 'Production', key: 'production.manage', label: 'Record production and edit BOMs' },
+    { group: 'Sales & Purchase', key: 'sales.view', label: 'View sales invoices' },
+    { group: 'Sales & Purchase', key: 'sales.manage', label: 'Create, edit and delete sales invoices' },
+    { group: 'Sales & Purchase', key: 'purchase.view', label: 'View purchases' },
+    { group: 'Sales & Purchase', key: 'purchase.manage', label: 'Create, edit and delete purchases' },
     { group: 'Accounts', key: 'accounts.view', label: 'View accounts, statements and balances' },
     { group: 'Accounts', key: 'accounts.manage', label: 'Enter payments, receipts, income, expenses and banks' },
     { group: 'System', key: 'system.reset', label: 'Reset demo data', locked: true }

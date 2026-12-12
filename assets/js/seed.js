@@ -9,7 +9,48 @@ window.PP = window.PP || {};
 (function (PP) {
   'use strict';
 
+  /* Sheet sizes (feet) and thicknesses (mm) — shared masters for every company. */
+  PP.DEFAULT_SIZES = [[8, 4], [7, 4], [6, 4], [8, 3], [7, 3], [6, 3]];
+  PP.DEFAULT_THICKNESSES = [0.5, 1.5, 1.6, 4, 6, 9, 12, 16, 18, 19, 25];
+  PP.sizeName = function (w, h) { return PP.fmt.num(w, w % 1 ? 2 : 0) + ' × ' + PP.fmt.num(h, h % 1 ? 2 : 0) + ' ft'; };
+  PP.thicknessName = function (mm) { return PP.fmt.num(mm, mm % 1 ? 1 : 0) + ' mm'; };
+  PP.ensureSizeMasters = function () {
+    var DB = PP.DB;
+    if (localStorage.getItem('pp_sizes') === null) {
+      DB.saveAll('sizes', PP.DEFAULT_SIZES.map(function (s) {
+        return { id: 'size_' + s[0] + 'x' + s[1], name: PP.sizeName(s[0], s[1]), width: s[0], height: s[1], area: s[0] * s[1], status: 'Active', system: true };
+      }));
+    }
+    if (localStorage.getItem('pp_thicknesses') === null) {
+      DB.saveAll('thicknesses', PP.DEFAULT_THICKNESSES.map(function (mm) {
+        return { id: 'thk_' + String(mm).replace('.', '_'), name: PP.thicknessName(mm), mm: mm, status: 'Active', system: true };
+      }));
+    }
+  };
+
+  /** Veneer types: log used × length (ft) × thickness → name like Jungle-8feet-0.5mm. */
+  PP.DEFAULT_VENEER_SUBS = [['face', 'sub_wood_jungle', 'Jungle', 8, 0.5], ['core', 'sub_wood_rubber', 'Rubber', 8, 1.6]];
+  PP.veneerSub = function (v) {
+    return { id: 'sub_veneer_' + v[0], categoryId: 'cat_veneer', name: v[2] + '-' + v[3] + 'feet-' + v[4] + 'mm', logSubId: v[1], lengthFt: v[3],
+      thicknessId: 'thk_' + String(v[4]).replace('.', '_'), status: 'Active', ownHsn: false, ownGst: false };
+  };
+
+  /** Veneer / plywood subcategories and veneer thicknesses needed by production (added once for older data). */
+  PP.ensureProductionMasters = function () {
+    var DB = PP.DB;
+    if (DB.setting('productionMastersAdded', false)) return;
+    [[0.5, ''], [1.5, ''], [1.6, '']].forEach(function (t) {
+      if (!DB.all('thicknesses').some(function (x) { return Number(x.mm) === t[0]; })) DB.insert('thicknesses', { id: 'thk_' + String(t[0]).replace('.', '_'), mm: t[0], name: PP.thicknessName(t[0]), status: 'Active', system: true });
+    });
+    if (DB.get('categories', 'cat_veneer') && !DB.where('subcategories', function (s) { return s.categoryId === 'cat_veneer'; }).length)
+      PP.DEFAULT_VENEER_SUBS.forEach(function (v) { DB.insert('subcategories', PP.veneerSub(v)); });
+    if (DB.get('categories', 'cat_ply') && !DB.where('subcategories', function (s) { return s.categoryId === 'cat_ply'; }).length)
+      [['mr', 'MR Grade'], ['bwr', 'BWR Grade']].forEach(function (s) { DB.insert('subcategories', { id: 'sub_ply_' + s[0], categoryId: 'cat_ply', name: s[1], status: 'Active', ownHsn: false, ownGst: false }); });
+    DB.setSetting('productionMastersAdded', true);
+  };
+
   PP.seed = function () {
+    PP.ensureSizeMasters();
     PP.Company.use('co_own', seedMain);   // Periyar Plywoods Pvt. Ltd. — main books
     PP.Company.use('co_pvb', seedSecond); // Periyar Veneers & Boards LLP — second own company
   };
@@ -28,6 +69,8 @@ window.PP = window.PP || {};
     /* ---- settings ---- */
     DB.setSetting('cashOpening', 75000);
     DB.setSetting('cashOpeningDate', fyStart);
+    DB.setSetting('productionPermsAdded', true);
+    DB.setSetting('tradePermsAdded', true);
     DB.setSetting('wbGstRate', 18); // weighment service, charge entered GST-inclusive
     DB.saveAll('gstRates', PP.DEFAULT_GST_RATES.map(function (r) { return Object.assign({ status: 'Active' }, r); }));
 
@@ -43,8 +86,8 @@ window.PP = window.PP || {};
     var allPerms = PP.PERMISSIONS.map(function (p) { return p.key; });
     var roles = [
       { id: 'role_owner', code: 'OWNER', name: 'Owner', description: 'Full access to every module, master data, employees and roles.', system: true, status: 'Active', permissions: allPerms },
-      { id: 'role_admin', code: 'ADMIN', name: 'Admin', description: 'Runs weighbridge and accounts day to day. Can view but not change master data.', system: true, status: 'Active',
-        permissions: ['dashboard.view', 'masters.view', 'slips.view', 'slips.create', 'slips.edit', 'slips.delete', 'stock.view', 'stock.manage', 'accounts.view', 'accounts.manage'] },
+      { id: 'role_admin', code: 'ADMIN', name: 'Admin', description: 'Runs weighbridge, production and accounts day to day. Can view but not change master data.', system: true, status: 'Active',
+        permissions: ['dashboard.view', 'masters.view', 'slips.view', 'slips.create', 'slips.edit', 'slips.delete', 'stock.view', 'stock.manage', 'production.view', 'production.manage', 'sales.view', 'sales.manage', 'purchase.view', 'purchase.manage', 'accounts.view', 'accounts.manage'] },
       { id: 'role_wb', code: 'WEIGHBRIDGE', name: 'Weighbridge User', description: 'Creates and views weighing slips. No access to accounts or master data.', system: true, status: 'Active',
         permissions: ['dashboard.view', 'slips.view', 'slips.create'] }
     ];
@@ -75,17 +118,20 @@ window.PP = window.PP || {};
     /* ---- categories (system defaults) + subcategories ---- */
     // GST % used as the default on purchase slips (check rates with your accountant)
     var cats = [['cat_wood', 'Wood', 'WOOD', 18], ['cat_unsize', 'Unsize', 'UNSIZE', 18], ['cat_waste', 'Waste', 'WASTE', 5],
-      ['cat_core', 'Core', 'CORE', 18], ['cat_ply', 'Plywood', 'PLYWOOD', 18], ['cat_resin', 'Resin', 'RESIN', 18]];
+      ['cat_core', 'Core', 'CORE', 18], ['cat_veneer', 'Veneer', 'VENEER', 18], ['cat_ply', 'Plywood', 'PLYWOOD', 18], ['cat_resin', 'Resin', 'RESIN', 18]];
     DB.saveAll('categories', cats.map(function (c, i) {
-      return { id: c[0], name: c[1], code: c[2], gstRate: c[3], system: true, status: 'Active', sort: i + 1 };
+      return { id: c[0], name: c[1], code: c[2], gstRate: c[3], hsn: PP.DEFAULT_HSN[c[2]] || '', system: true, status: 'Active', sort: i + 1 };
     }));
     var subs = [];
     ['cat_wood', 'cat_unsize', 'cat_waste'].forEach(function (cid) {
       ['Panji', 'Murik', 'Rubber', 'Jungle'].forEach(function (n) {
-        subs.push({ id: 'sub_' + cid.slice(4) + '_' + n.toLowerCase(), categoryId: cid, name: n, status: 'Active' });
+        subs.push({ id: 'sub_' + cid.slice(4) + '_' + n.toLowerCase(), categoryId: cid, name: n, status: 'Active', ownHsn: false, ownGst: false });
       });
     });
+    PP.DEFAULT_VENEER_SUBS.forEach(function (v) { subs.push(PP.veneerSub(v)); });
+    [['mr', 'MR Grade'], ['bwr', 'BWR Grade']].forEach(function (s) { subs.push({ id: 'sub_ply_' + s[0], categoryId: 'cat_ply', name: s[1], status: 'Active', ownHsn: false, ownGst: false }); });
     DB.saveAll('subcategories', subs);
+    DB.setSetting('productionMastersAdded', true);
 
     /* ---- trade unions ---- */
     DB.saveAll('unions', [
@@ -118,7 +164,8 @@ window.PP = window.PP || {};
       ['pty9', 'Rajan Saw Mills', '9746409999', 'Supplier', 32000, 'Payable', 'Kodanad, Ernakulam', 'scat_veneer', null, '32AAEPR6655Q1ZD'],
       ['pty10', 'Haneefa & Sons Timber', '9895400011', 'Both', 0, 'Payable', 'Pattimattom, Perumbavoor', 'scat_wood', 'ccat_waste', ''],
       ['pty11', 'Coastal Furniture Works', '9562400022', 'Customer', 54000, 'Receivable', 'Avinashi Road, Coimbatore, Tamil Nadu', null, 'ccat_ply', '33ACCPC1122D1Z4'],
-      ['pty12', 'Sree Durga Face Veneers', '9846400033', 'Supplier', 27500, 'Payable', 'Kalady, Ernakulam', 'scat_face', null, '32ABJFS3344H1ZP']
+      ['pty12', 'Sree Durga Face Veneers', '9846400033', 'Supplier', 27500, 'Payable', 'Kalady, Ernakulam', 'scat_face', null, '32ABJFS3344H1ZP'],
+      ['pty13', 'Malabar Resins & Chemicals', '9847400044', 'Supplier', 0, 'Payable', 'Edayar Industrial Area, Ernakulam', null, null, '32AAHCM5566P1Z2']
     ].map(function (p) {
       return { id: p[0], name: p[1], phone: p[2], type: p[3], openingBalance: p[4], openingType: p[5], openingDate: fyStart, address: p[6],
         supplierCategoryId: p[7], customerCategoryId: p[8], gstin: p[9], status: 'Active' };
@@ -182,7 +229,9 @@ window.PP = window.PP || {};
       };
       slip.netRate = PP.calcNetRate(scenario, slip);
       var pty = DB.get('parties', s[5]);
-      slip.gstRate = scenario && pty.gstin ? DB.get('categories', s[3]).gstRate : 0;
+      var tax = PP.itemTax(slip.categoryId, slip.subcategoryId);
+      slip.hsn = tax.hsn;
+      slip.gstRate = scenario && pty.gstin ? tax.gstRate : 0;
       slip.taxable = scenario ? PP.Gst.slipTaxable(scenario, slip) : 0;
       slip.gstAmount = PP.round2(slip.taxable * slip.gstRate / 100);
       slip.totalPayable = PP.round2(slip.netRate + slip.gstAmount);
@@ -250,11 +299,7 @@ window.PP = window.PP || {};
       DB.insert('incomeExpenses', r);
       PP.Ledger.postIncomeExpense(r);
     }
-    ie('income', 10, 'Plywood Sales', 'pty7', 186000, 'Bank Transfer', 'bank_fed', '18 mm BWR plywood – 300 sheets', 18);
-    ie('income', 7, 'Plywood Sales', 'pty6', 142500, 'Cheque', 'bank_sbi', '12 mm commercial plywood – 250 sheets', 18);
-    ie('income', 4, 'Plywood Sales', 'pty11', 98400, 'Bank Transfer', 'bank_hdfc', 'Block board 19 mm – 120 sheets', 18);
     ie('income', 2, 'Waste Sales', 'pty8', 24600, 'Cash', null, 'Core waste – 2 loads', 5);
-    ie('income', 1, 'Plywood Sales', 'pty7', 112800, 'UPI', 'bank_hdfc', '9 mm MR plywood – 240 sheets', 18);
     ie('income', 8, 'Scrap Sale', 'pty10', 18500, 'Cash', null, 'Sold veneer scrap – 1 load', 5);
     ie('income', 5, 'Rent Received', null, 25000, 'Bank Transfer', 'bank_sib', 'Godown rent – Vallam', 18);
     ie('income', 0, 'Commission Received', 'pty6', 6200, 'UPI', 'bank_hdfc', 'Commission on board sale', 18);
@@ -285,6 +330,67 @@ window.PP = window.PP || {};
     adj(4, 'Out', 'cat_waste', 'panji', 5000, 'Issued to production', 'Boiler fuel');
     adj(2, 'Out', 'cat_unsize', 'murik', 6000, 'Issued to production', 'Core making');
     adj(1, 'Out', 'cat_wood', 'jungle', 450, 'Wastage / loss', 'Rotten logs removed');
+
+    /* ---- production: resin stock, BOMs, a peeling run and a pressing run ---- */
+    var resinAdj = { id: PP.uid('adj'), number: PP.nextNumber('STK', fyStart, 'stockAdjustments', 'number'), date: fyStart, direction: 'In', categoryId: 'cat_resin', subcategoryId: null,
+      qty: 2500, rate: 68, unit: 'kg', reason: 'Opening stock', remarks: 'PF resin drums', createdAt: fyStart + 'T09:00:00.000Z', createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+    DB.insert('stockAdjustments', resinAdj);
+    PP.Stock.postAdjustment(resinAdj);
+    DB.saveAll('boms', [
+      { id: 'bom_mr18', subcategoryId: 'sub_ply_mr', sizeId: 'size_8x4', thicknessId: 'thk_18', resinKg: 3.2, resinSubId: null, otherCost: 85, wastePct: 3, status: 'Active',
+        lines: [{ subcategoryId: 'sub_veneer_face', qty: 64 }, { subcategoryId: 'sub_veneer_core', qty: 352 }], remarks: 'MR glue, 13-ply build (2 face + 11 core layers of 32 sq ft)' },
+      { id: 'bom_bwr12', subcategoryId: 'sub_ply_bwr', sizeId: 'size_8x4', thicknessId: 'thk_12', resinKg: 2.6, resinSubId: null, otherCost: 70, wastePct: 3, status: 'Active',
+        lines: [{ subcategoryId: 'sub_veneer_face', qty: 64 }, { subcategoryId: 'sub_veneer_core', qty: 224 }], remarks: 'Phenol bonded (2 face + 7 core layers)' }
+    ].map(function (b) { b.name = PP.Production.bomName(b); return b; }));
+    DB.saveAll('veneerBoms', [
+      { id: 'vbom_face', subcategoryId: 'sub_veneer_face', logCategoryId: 'cat_wood', logSubId: 'sub_wood_jungle', sqftPerTon: 9000, otherCost: 0.15, status: 'Active', remarks: 'Face veneer, rotary peeler 1' },
+      { id: 'vbom_core', subcategoryId: 'sub_veneer_core', logCategoryId: 'cat_wood', logSubId: 'sub_wood_rubber', sqftPerTon: 3000, otherCost: 0.12, status: 'Active', remarks: 'Core veneer, rotary peeler 2' }
+    ].map(function (v) { v.name = DB.get('subcategories', v.subcategoryId).name; return v; }));
+    DB.saveAll('productions', []);
+    var vdate = day(5);
+    var vouts = [['vbom_face', 22400], ['vbom_core', 38400]].map(function (o) {
+      var vb = DB.get('veneerBoms', o[0]);
+      return { subcategoryId: vb.subcategoryId, qty: o[1], veneerBomId: vb.id, logKey: PP.Production.vbomLogKey(vb), needKg: PP.round2(o[1] * 1000 / vb.sqftPerTon), labour: PP.round2(o[1] * vb.otherCost) };
+    });
+    var vp = { id: PP.uid('prd'), kind: 'veneer', number: PP.nextNumber('VNR', vdate, 'productions', 'number'), date: vdate, remarks: 'Rotary peelers 1 & 2',
+      outputs: vouts, consumption: vouts.map(function (o) { return { key: o.logKey, required: o.needKg, qty: PP.round2(o.needKg + (o.veneerBomId === 'vbom_core' ? 150 : 0)) }; }),
+      otherCost: vouts.reduce(function (s, o) { return s + o.labour; }, 0), productName: 'Jungle-8feet-0.5mm, Rubber-8feet-1.6mm',
+      createdAt: at(5, 18, 40), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+    DB.insert('productions', vp);
+    DB.update('productions', vp.id, { materialsCost: PP.Production.postVeneer(vp) });
+    var pdate = day(2), pb = DB.get('boms', 'bom_mr18'), n = 80, w = 1.03;
+    var pp = { id: PP.uid('prd'), kind: 'plywood', number: PP.nextNumber('PRD', pdate, 'productions', 'number'), date: pdate, bomId: pb.id, productName: pb.name,
+      outputKey: PP.Production.bomOutputKey(pb), subcategoryId: pb.subcategoryId, sizeId: pb.sizeId, thicknessId: pb.thicknessId, boards: n,
+      consumption: pb.lines.map(function (l) { var r = PP.round2(l.qty * n * w); return { key: PP.Production.lineKey(l), perBoard: l.qty, required: r, qty: r }; })
+        .concat([{ key: PP.Stock.key('cat_resin', null), perBoard: 3.2, required: PP.round2(3.2 * n * w), qty: PP.round2(3.2 * n * w + 6) }]),
+      otherCost: 85 * n, remarks: 'Hot press 2', createdAt: at(2, 19, 10), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+    DB.insert('productions', pp);
+    DB.update('productions', pp.id, { materialsCost: PP.Production.postPlywood(pp) });
+
+    /* ---- sales & purchase: opening plywood stock, invoices and raw-material purchases ---- */
+    [['sub_ply_mr', 'thk_9', 500, 620], ['sub_ply_bwr', 'thk_12', 400, 980], ['sub_ply_mr', 'thk_18', 200, 1150]].forEach(function (o) {
+      var a = { id: PP.uid('adj'), number: PP.nextNumber('STK', fyStart, 'stockAdjustments', 'number'), date: fyStart, direction: 'In', categoryId: 'cat_ply', subcategoryId: o[0],
+        sizeId: 'size_8x4', thicknessId: o[1], qty: o[2], rate: o[3], unit: 'sheets', reason: 'Opening stock', remarks: 'Counted on ' + PP.fmt.date(fyStart),
+        createdAt: fyStart + 'T09:10:00.000Z', createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+      DB.insert('stockAdjustments', a); PP.Stock.postAdjustment(a);
+    });
+    function ply(sub, thk) { return PP.Stock.key('cat_ply', sub, 'size_8x4', thk); }
+    function trade(kind, off, hh, partyId, lines, paid, mode, bankId, extra) {
+      var K = PP.Trade.KINDS[kind], date = day(off);
+      lines = lines.map(function (l) { var p = PP.Stock.parseKey(l[0]), tax = PP.itemTax(p.categoryId, p.subcategoryId); return { key: l[0], qty: l[1], rate: l[2], gstRate: tax.gstRate, hsn: tax.hsn }; });
+      var t = PP.Trade.totals(lines);
+      var d = Object.assign({ id: PP.uid(kind === 'sale' ? 'sal' : 'pur'), number: PP.nextNumber(K.prefix, date, K.coll, 'number'), date: date, partyId: partyId, lines: lines,
+        taxable: t.taxable, gst: t.gst, total: t.total, interState: PP.Gst.isInterState(partyId), paidNow: paid === 'all' ? t.total : paid || 0, mode: paid ? mode : null, bankId: paid ? bankId : null,
+        vehicleNo: '', remarks: '', createdAt: at(off, hh, 15), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' }, extra || {});
+      DB.insert(K.coll, d); PP.Trade.post(kind, d);
+    }
+    DB.saveAll('sales', []); DB.saveAll('purchases', []);
+    trade('purchase', 12, 11, 'pty13', [['cat_resin|', 1000, 72]], 30000, 'Bank Transfer', 'bank_fed', { billNo: 'MRC/2412', billDate: day(12), vehicleNo: 'KL 07 CK 4410', remarks: 'PF resin, 4 drums' });
+    trade('purchase', 6, 10, 'pty12', [[PP.Production.lineKey({ subcategoryId: 'sub_veneer_face' }), 6400, 3.1]], 0, null, null, { billNo: 'SDV-889', billDate: day(6), vehicleNo: 'KL 44 A 2210' });
+    trade('sale', 10, 16, 'pty7', [[ply('sub_ply_bwr', 'thk_12'), 150, 1250]], 0, null, null, { vehicleNo: 'KL 07 BX 5521', remarks: 'Delivered to Kalamassery godown' });
+    trade('sale', 7, 15, 'pty6', [[ply('sub_ply_mr', 'thk_9'), 200, 760]], 100000, 'Bank Transfer', 'bank_sbi', { vehicleNo: 'KL 40 C 8890' });
+    trade('sale', 4, 14, 'pty11', [[ply('sub_ply_bwr', 'thk_12'), 80, 1240], [ply('sub_ply_mr', 'thk_18'), 100, 1480]], 0, null, null, { vehicleNo: 'TN 39 BK 4471', remarks: 'Coimbatore, Tamil Nadu' });
+    trade('sale', 1, 12, 'pty7', [[ply('sub_ply_mr', 'thk_18'), 60, 1480]], 'all', 'UPI', 'bank_hdfc', { vehicleNo: 'KL 07 BX 5521' });
 
     /* ---- labours ---- [id, name, phone, department, opening, openingType] */
     DB.saveAll('labours', [
@@ -370,7 +476,9 @@ window.PP = window.PP || {};
       // slip.companyId = the company the load is for; slip.books (set by DB.insert) = whose books it sits in
       slip.netRate = PP.calcNetRate(scenario, slip);
       var pty = DB.get('parties', s[5]);
-      slip.gstRate = scenario && pty.gstin ? DB.get('categories', s[3]).gstRate : 0;
+      var tax = PP.itemTax(slip.categoryId, slip.subcategoryId);
+      slip.hsn = tax.hsn;
+      slip.gstRate = scenario && pty.gstin ? tax.gstRate : 0;
       slip.taxable = scenario ? PP.Gst.slipTaxable(scenario, slip) : 0;
       slip.gstAmount = PP.round2(slip.taxable * slip.gstRate / 100);
       slip.totalPayable = PP.round2(slip.netRate + slip.gstAmount);

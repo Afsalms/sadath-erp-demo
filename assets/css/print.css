@@ -43,3 +43,13 @@
   /* ----- vouchers: half page ----- */
   .voucher-doc { max-height: 135mm; overflow: hidden; }
 }
+
+/* sales invoice / purchase: one A4 page */
+@media print {
+  .trade-doc-wrap { max-width: none; }
+  .trade-parties { grid-template-columns: 1fr 1fr !important; }
+  .trade-foot { grid-template-columns: 1fr 300px !important; }
+  .trade-lines { font-size: 9.5pt; }
+  .trade-lines thead th { background: #eef2ef !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .trade-doc .table-responsive { overflow: visible !important; }
+}

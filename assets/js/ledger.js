@@ -27,6 +27,7 @@ window.PP = window.PP || {};
   PP.ENTRY_TYPES = {
     WB_INCOME: { label: 'Weighbridge Income', cls: 'info' },
     PURCHASE: { label: 'Purchase Payable', cls: 'warning' },
+    SALES: { label: 'Sales', cls: 'success' },
     PAYMENT: { label: 'Payment', cls: 'danger' },
     RECEIPT: { label: 'Receipt', cls: 'success' },
     INCOME: { label: 'Income', cls: 'primary' },
@@ -61,11 +62,39 @@ window.PP = window.PP || {};
       return { value: String(r.rate), label: r.name + (r.name.indexOf(r.rate + '%') === -1 ? ' (' + r.rate + '%)' : '') + (r.status === 'Inactive' ? ' — inactive' : '') + (suffix || '') };
     });
   };
+  /* HSN + GST per item: a category sets the defaults; each subcategory follows
+     them unless it has its own value (sub.ownHsn / sub.ownGst). */
+  PP.DEFAULT_HSN = { WOOD: '4403', UNSIZE: '4403', WASTE: '4401', CORE: '4408', VENEER: '4408', PLYWOOD: '4412', RESIN: '3909' };
+  /** System categories added after the first release are created for existing data. */
+  PP.ensureSystemCategories = function () {
+    var cats = DB.all('categories');
+    if (!cats.length) return;
+    if (!cats.some(function (c) { return c.code === 'VENEER'; })) {
+      DB.insert('categories', { id: 'cat_veneer', name: 'Veneer', code: 'VENEER', gstRate: 18, hsn: PP.DEFAULT_HSN.VENEER, system: true, status: 'Active', sort: 4.5 });
+    }
+  };
+  PP.ensureHsn = function () {
+    DB.all('categories').forEach(function (c) {
+      if (c.hsn === undefined) DB.update('categories', c.id, { hsn: PP.DEFAULT_HSN[c.code] || '' });
+    });
+  };
+  PP.itemTax = function (catId, subId) {
+    var c = DB.get('categories', catId) || {}, s = DB.get('subcategories', subId);
+    var ownHsn = !!(s && s.ownHsn), ownGst = !!(s && s.ownGst);
+    return {
+      hsn: ownHsn ? s.hsn || '' : c.hsn || '',
+      gstRate: Number(ownGst ? s.gstRate : c.gstRate) || 0,
+      hsnFrom: ownHsn ? 'subcategory' : 'category',
+      gstFrom: ownGst ? 'subcategory' : 'category'
+    };
+  };
+
   /** Where a rate is used — blocks deleting it or changing its percentage. */
   PP.gstRateUsage = function (rate) {
     rate = Number(rate);
     var n = 0;
     DB.all('categories').forEach(function (c) { if (Number(c.gstRate) === rate) n++; });
+    DB.all('subcategories').forEach(function (s) { if (s.ownGst && Number(s.gstRate) === rate) n++; });
     DB.all('slips').forEach(function (s) { if ((s.gstAmount && Number(s.gstRate) === rate) || (s.chargeGst && Number(s.chargeGstRate) === rate)) n++; });
     DB.all('incomeExpenses').forEach(function (r) { if (r.gstAmount && Number(r.gstRate) === rate) n++; });
     if (Number(DB.setting('wbGstRate', 18)) === rate) n++;
@@ -187,7 +216,7 @@ window.PP = window.PP || {};
           date: slip.date, ts: slip.createdAt, ref: slip.slipNo, type: 'PURCHASE',
           partyId: slip.partyId, account: 'Purchase – ' + PP.PURCHASE_SCENARIOS[slip.scenario].label,
           description: desc, debit: payable, partyCredit: payable, mode: 'On account',
-          plAmount: PP.round2(slip.netRate), taxable: PP.round2(slip.taxable || 0),
+          plAmount: PP.round2(slip.netRate), taxable: PP.round2(slip.taxable || 0), hsn: slip.hsn || '',
           gst: PP.round2(slip.gstAmount || 0), gstRate: slip.gstRate || 0, gstDir: slip.gstAmount ? 'input' : null
         }));
       }
@@ -351,10 +380,85 @@ window.PP = window.PP || {};
         case 'receipt': return 'accounts/receipts.html?view=' + e.sourceId;
         case 'income': case 'expense': return 'accounts/income-expenses.html?view=' + e.sourceId;
         case 'labour': return 'accounts/income-expenses.html?wview=' + e.sourceId;
+        case 'purchase': return 'trade/purchases.html?view=' + e.sourceId;
+        case 'sale': return 'trade/sales.html?view=' + e.sourceId;
       }
       return null;
     }
   };
 
   PP.Ledger = Ledger;
+
+  /* ===================================================================
+     SALES & PURCHASE posting
+     A document has lines [{key, qty, rate, gstRate, hsn}] and an optional
+     amount settled now (paidNow, mode, bankId).
+       Purchase: supplier payable + input GST, stock in at taxable value.
+       Sale:     customer receivable + output GST, stock out at average cost.
+     Lines are grouped by account + HSN + rate into ledger rows, so the GST
+     summary and P&L see one row per tax line.
+     =================================================================== */
+  PP.Trade = {
+    KINDS: {
+      purchase: { coll: 'purchases', prefix: 'PUR', label: 'Purchase', partyTypes: ['Supplier', 'Both'], page: 'trade/purchases.html' },
+      sale: { coll: 'sales', prefix: 'INV', label: 'Sales Invoice', partyTypes: ['Customer', 'Both'], page: 'trade/sales.html' }
+    },
+    calcLine: function (l) {
+      var taxable = PP.round2((Number(l.qty) || 0) * (Number(l.rate) || 0));
+      var gst = PP.round2(taxable * (Number(l.gstRate) || 0) / 100);
+      return { taxable: taxable, gst: gst, amount: PP.round2(taxable + gst) };
+    },
+    totals: function (lines) {
+      var t = { taxable: 0, gst: 0, total: 0 };
+      (lines || []).forEach(function (l) { var c = PP.Trade.calcLine(l); t.taxable += c.taxable; t.gst += c.gst; });
+      t.taxable = PP.round2(t.taxable); t.gst = PP.round2(t.gst); t.total = PP.round2(t.taxable + t.gst);
+      return t;
+    },
+    accountFor: function (kind, key) {
+      if (kind === 'sale') return 'Plywood Sales';
+      var c = DB.get('categories', PP.Stock.parseKey(key).categoryId) || {};
+      return 'Purchase – ' + (c.name || 'Material');
+    },
+    post: function (kind, d) {
+      var isSale = kind === 'sale', party = DB.get('parties', d.partyId) || {};
+      var ts = d.date + 'T' + (d.createdAt || '').slice(11, 19);
+      var groups = {};
+      (d.lines || []).forEach(function (l) {
+        var acc = PP.Trade.accountFor(kind, l.key), g = acc + '|' + (l.hsn || '') + '|' + (Number(l.gstRate) || 0), c = PP.Trade.calcLine(l);
+        if (!groups[g]) groups[g] = { account: acc, hsn: l.hsn || '', gstRate: Number(l.gstRate) || 0, taxable: 0, gst: 0, items: [] };
+        groups[g].taxable += c.taxable; groups[g].gst += c.gst;
+        groups[g].items.push(PP.Stock.labelOf(l.key).replace(/^[^·]+· /, '') + ' ' + PP.Stock.fmtQty(l.qty, PP.Stock.parseKey(l.key).categoryId));
+      });
+      var rows = Object.keys(groups).map(function (k) {
+        var g = groups[k], taxable = PP.round2(g.taxable), gst = PP.round2(g.gst), amt = PP.round2(taxable + gst);
+        var desc = (isSale ? 'Sold to ' : 'Bought from ') + (party.name || '') + ' · ' + g.items.join(', ') +
+          (gst ? ' + GST ' + g.gstRate + '%' : '') + (!isSale && d.billNo ? ' · bill ' + d.billNo : '');
+        return entry({
+          date: d.date, ts: ts, ref: d.number, type: isSale ? 'SALES' : 'PURCHASE', partyId: d.partyId, account: g.account,
+          description: desc, debit: isSale ? 0 : amt, credit: isSale ? amt : 0, partyDebit: isSale ? amt : 0, partyCredit: isSale ? 0 : amt,
+          mode: 'On account', plAmount: taxable, taxable: taxable, gst: gst, gstRate: g.gstRate, hsn: g.hsn,
+          gstDir: gst ? (isSale ? 'output' : 'input') : null
+        });
+      });
+      var paid = PP.round2(d.paidNow || 0);
+      if (paid > 0) {
+        var bank = PP.modeNeedsBank(d.mode) ? DB.get('banks', d.bankId) : null;
+        rows.push(entry({
+          date: d.date, ts: ts + 'z', ref: d.number, type: isSale ? 'RECEIPT' : 'PAYMENT', partyId: d.partyId, account: party.name || 'Party',
+          description: (isSale ? 'Received with invoice from ' : 'Paid with purchase to ') + (party.name || '') + ' by ' + d.mode + (bank ? ' (' + bank.bankName + ')' : ''),
+          debit: isSale ? 0 : paid, credit: isSale ? paid : 0, partyDebit: isSale ? 0 : paid, partyCredit: isSale ? paid : 0,
+          cashDelta: isSale ? paid : -paid, bankId: bank ? bank.id : null, mode: d.mode
+        }));
+      }
+      Ledger.post(kind, d.id, rows);
+      var S = PP.Stock;
+      S.post(kind, d.id, (d.lines || []).map(function (l) {
+        var q = Number(l.qty) || 0, c = PP.Trade.calcLine(l);
+        return S.row(l.key, isSale
+          ? { date: d.date, ts: ts, ref: d.number, kind: 'SALE_OUT', qtyOut: q, costOut: PP.round2(q * S.avgCost(l.key)), partyId: d.partyId, description: 'Sold to ' + (party.name || '') }
+          : { date: d.date, ts: ts, ref: d.number, kind: 'PUR_IN', qtyIn: q, value: c.taxable, partyId: d.partyId, description: 'Purchase from ' + (party.name || '') + (d.billNo ? ' · bill ' + d.billNo : '') });
+      }));
+    },
+    unpost: function (kind, id) { Ledger.post(kind, id, []); PP.Stock.post(kind, id, []); }
+  };
 })(window.PP);

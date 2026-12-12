@@ -100,3 +100,8 @@
 jQuery.validator.addMethod('gstin', function (v, el) {
   return this.optional(el) || /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v.toUpperCase().trim());
 }, 'Enter a valid 15-character GSTIN, e.g. 32AAACP1234F1Z5.');
+
+/* HSN code: 4, 6 or 8 digits */
+jQuery.validator.addMethod('hsn', function (v, el) {
+  return this.optional(el) || /^\d{4}(\d{2}){0,2}$/.test(v.trim());
+}, 'HSN must be 4, 6 or 8 digits, e.g. 4403.');

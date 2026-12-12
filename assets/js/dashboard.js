@@ -54,7 +54,7 @@
         $p.append('<div class="row g-3 mb-2">' + top + '</div>' +
           '<div class="collapse mb-3" id="netBreak"><div class="card pp-card pp-net-card"><div class="card-body"><div class="pp-net-break">' +
           br('Cash in hand', cash, '+') + br('Bank balances', bankTotal, '+') + br('Receivable from parties', tot.receivable, '+') + br('Advances to labour', lab.advance, '+') +
-          br('Raw material stock value', stockVal, '+') + br('Payable to parties', tot.payable, '−') + br('Wages due to labour', lab.due, '−') +
+          br('Stock value (raw, veneer, plywood)', stockVal, '+') + br('Payable to parties', tot.payable, '−') + br('Wages due to labour', lab.due, '−') +
           (gstNet >= 0 ? br('GST payable (output − input)', gstNet, '−') : br('GST input credit', -gstNet, '+')) +
           '<div><span>Net balance</span><b class="fs-6">' + (net < 0 ? '−' : '') + PP.fmt.money(Math.abs(net)) + '</b></div></div>' +
           '<div class="small mt-2" style="color:#cfe3d7">What the business is worth from the figures recorded in PlywoodPro: money and stock it holds plus what it is owed, minus what it owes. Machinery, buildings and loans are not recorded here.</div></div></div></div>');
@@ -62,17 +62,18 @@
 
       /* ---- 2. raw material stock with values ---- */
       if (PP.Auth.can('stock.view')) {
-        var stockCats = DB.all('categories').filter(function (c) { return PP.STOCK_CODES.indexOf(c.code) !== -1; }).sort(function (a, b) { return (a.sort || 99) - (b.sort || 99); });
-        var totalKg = 0, totalVal = 0;
+        var stockCats = PP.Stock.stockCategories();
+        var totalVal = 0;
         var cells = stockCats.map(function (c) {
-          var bal = PP.Stock.categoryBalance(c.id), val = PP.Stock.categoryValue(c.id);
-          totalKg += bal; totalVal += val;
+          var bal = PP.Stock.categoryBalance(c.id), val = PP.Stock.categoryValue(c.id), sheet = PP.Stock.isSheet(c.id);
+          totalVal += val;
           var inToday = DB.where('stock', function (m) { return m.categoryId === c.id && m.date === today; }).reduce(function (a, m) { return a + m.qtyIn - m.qtyOut; }, 0);
-          return '<div><div class="k">' + PP.esc(c.name) + '</div><div class="v">' + PP.fmt.money(val) + '</div><div class="small text-muted">' + PP.fmt.kg(bal) + ' · avg ' + (bal ? PP.fmt.money(val / bal) : '—') + '/kg · today ' + (inToday >= 0 ? '+' : '−') + PP.fmt.kg(Math.abs(inToday)) + '</div></div>';
+          return '<div><div class="k">' + PP.esc(c.name) + '</div><div class="v">' + PP.fmt.money(val) + '</div><div class="small text-muted">' + PP.Stock.fmtQty(bal, c.id) +
+            ' · avg ' + (bal ? PP.fmt.money(val / bal) : '—') + '/' + PP.Stock.unitShort(c.id) + ' · today ' + (inToday >= 0 ? '+' : '−') + PP.Stock.fmtQty(Math.abs(inToday), c.id) + '</div></div>';
         }).join('');
-        $p.append('<div class="card pp-card mb-3"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-box-seam"></i></span><h2>Raw material stock</h2>' +
-          '<span class="ms-auto small text-muted">Value at average purchase rate (excl. GST)</span><a class="small ms-2" href="' + PP.url('inventory/stock.html') + '">Stock summary</a></div>' +
-          '<div class="card-body"><div class="pp-kv-strip">' + cells + '<div style="background:var(--pp-green-50)"><div class="k">Total stock</div><div class="v">' + PP.fmt.money(totalVal) + '</div><div class="small text-muted">' + PP.fmt.kg(totalKg) + ' · ' + PP.fmt.num(totalKg / 1000, 2) + ' t</div></div></div></div></div>');
+        $p.append('<div class="card pp-card mb-3"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-box-seam"></i></span><h2>Stock <span class="fw-normal text-muted">·</span> ' + PP.fmt.money(totalVal) + '</h2>' +
+          '<span class="ms-auto small text-muted d-none d-md-inline">Raw materials in kg, veneer in sq ft, plywood in sheets · at average cost (excl. GST)</span><a class="small ms-2" href="' + PP.url('inventory/stock.html') + '">Stock summary</a></div>' +
+          '<div class="card-body"><div class="pp-kv-strip">' + cells + '</div></div></div>');
       }
 
       /* ---- 3. today at the weighbridge ---- */
@@ -128,12 +129,12 @@
             { label: 'Amount', cls: 'text-end pp-num fw-semibold', render: function (v) { return PP.fmt.money(v.amount); } }
           ] }).render();
         });
-        var led = DB.where('ledger', function (e) { return e.date === today && ['INCOME', 'EXPENSE', 'WB_INCOME', 'WAGES'].indexOf(e.type) !== -1; });
+        var led = DB.where('ledger', function (e) { return e.date === today && ['INCOME', 'SALES', 'EXPENSE', 'WB_INCOME', 'WAGES'].indexOf(e.type) !== -1; });
         var inc = 0, exp = 0, wb = 0;
         led.forEach(function (e) { if (e.type === 'EXPENSE' || e.type === 'WAGES') exp += e.plAmount; else if (e.type === 'WB_INCOME') wb += e.plAmount; else inc += e.plAmount; });
         var net = wb + inc - exp;
         $('#todayIE').html('<dl class="pp-dl mb-3"><dt>Weighbridge income</dt><dd class="text-end pp-num">' + PP.fmt.money(wb) + '</dd>' +
-          '<dt>Other income</dt><dd class="text-end pp-num">' + PP.fmt.money(inc) + '</dd><dt>Expenses</dt><dd class="text-end pp-num">− ' + PP.fmt.money(exp) + '</dd>' +
+          '<dt>Sales &amp; other income</dt><dd class="text-end pp-num">' + PP.fmt.money(inc) + '</dd><dt>Expenses</dt><dd class="text-end pp-num">− ' + PP.fmt.money(exp) + '</dd>' +
           '<dt class="fw-bold text-body">Net for the day</dt><dd class="text-end pp-num fw-bold ' + (net < 0 ? 'text-danger' : 'text-primary') + '">' + PP.fmt.money(net) + '</dd></dl>' +
           '<a class="btn btn-light btn-sm w-100" href="' + PP.url('accounts/day-book.html') + '"><i class="bi bi-book"></i> Open today\'s day book</a>');
       }

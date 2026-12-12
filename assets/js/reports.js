@@ -133,7 +133,7 @@
   var INCOME_COLOR = '#008a17';
   var EXPENSE_TYPES = [
     { key: 'wood', label: 'Wood purchases', color: '#257de0', heads: ['Purchase – Wood'] },
-    { key: 'raw', label: 'Waste & unsize purchases', color: '#f47230', heads: ['Purchase – Waste', 'Purchase – Unsize'] },
+    { key: 'raw', label: 'Other raw material purchases', color: '#f47230', heads: ['Purchase – Waste', 'Purchase – Unsize', 'Purchase – Veneer', 'Purchase – Resin', 'Purchase – Core'] },
     { key: 'wages', label: 'Wages & salaries', color: '#6a4ce2', heads: ['Salaries & Wages'] },
     { key: 'power', label: 'Power & fuel', color: '#ee7fac', heads: ['Electricity', 'Diesel & Fuel'] },
     { key: 'repair', label: 'Repairs & handling', color: '#f2a600', heads: ['Repairs & Maintenance', 'Loading & Unloading'] },
@@ -200,7 +200,7 @@
       var rows = L.all().filter(function (e) { return e.plAmount && (!from || e.date >= from) && (!to || e.date <= to); });
       var income = {}, expense = {};
       rows.forEach(function (e) {
-        if (e.type === 'WB_INCOME' || e.type === 'INCOME') income[e.account] = (income[e.account] || 0) + e.plAmount;
+        if (e.type === 'WB_INCOME' || e.type === 'INCOME' || e.type === 'SALES') income[e.account] = (income[e.account] || 0) + e.plAmount;
         else if (e.type === 'PURCHASE' || e.type === 'EXPENSE' || e.type === 'WAGES') expense[e.account] = (expense[e.account] || 0) + e.plAmount;
       });
       var stockOpen = withStock ? stockValueBefore(from || '0000-01-01') : 0;
@@ -316,8 +316,8 @@
       $('#printBtn').on('click', function () { window.print(); });
       $('#csvBtn').on('click', function () {
         if (!self.rows.length) { PP.toast('Nothing to export.', 'warning'); return; }
-        PP.downloadCsv('gst-' + $('#from').val() + '-to-' + $('#to').val() + '.csv', ['Date', 'Reference', 'Party', 'GSTIN', 'Type', 'Taxable', 'Rate %', 'CGST', 'SGST', 'IGST', 'Total GST'],
-          self.rows.map(function (r) { return [r.e.date, r.e.ref, r.party, r.gstin, r.e.gstDir, r.e.taxable, r.e.gstRate, r.cgst, r.sgst, r.igst, r.e.gst]; }));
+        PP.downloadCsv('gst-' + $('#from').val() + '-to-' + $('#to').val() + '.csv', ['Date', 'Reference', 'Party', 'GSTIN', 'Type', 'HSN', 'Taxable', 'Rate %', 'CGST', 'SGST', 'IGST', 'Total GST'],
+          self.rows.map(function (r) { return [r.e.date, r.e.ref, r.party, r.gstin, r.e.gstDir, r.e.hsn || '', r.e.taxable, r.e.gstRate, r.cgst, r.sgst, r.igst, r.e.gst]; }));
       });
       fromMonth();
       this.render();
@@ -341,12 +341,13 @@
         '<div><div class="k">' + (net >= 0 ? 'Net GST payable' : 'Input credit carried forward') + '</div><div class="v">' + PP.fmt.money(Math.abs(net)) + '</div><div class="small text-muted">Output − input for the period</div></div></div>');
       $('#printHead').html(printHeader('GST Summary', periodText(from, to)));
       if (!rows.length) { $('#tbl').html(PP.emptyHtml({ icon: 'receipt', title: 'No GST entries', text: 'No taxable transactions in this period.' })); return; }
-      $('#tbl').html('<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Date</th><th>Reference</th><th>Party</th><th>Type</th><th class="text-end">Taxable</th><th class="text-end">Rate</th><th class="text-end">CGST</th><th class="text-end">SGST</th><th class="text-end">IGST</th></tr></thead><tbody>' +
+      $('#tbl').html('<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Date</th><th>Reference</th><th>Party</th><th>Type</th><th>HSN</th><th class="text-end">Taxable</th><th class="text-end">Rate</th><th class="text-end">CGST</th><th class="text-end">SGST</th><th class="text-end">IGST</th></tr></thead><tbody>' +
         rows.map(function (r) {
           var l = L.sourceLink(r.e);
           return '<tr><td data-label="Date" class="text-nowrap">' + PP.fmt.date(r.e.date) + '</td><td class="td-primary">' + (l ? '<a class="pp-num" href="' + PP.url(l) + '">' + PP.esc(r.e.ref) + '</a>' : PP.esc(r.e.ref)) + '<div class="small text-muted">' + PP.esc(r.e.account) + '</div></td>' +
             '<td data-label="Party">' + (PP.esc(r.party) || '—') + (r.gstin ? '<div class="small text-muted pp-num">' + PP.esc(r.gstin) + '</div>' : '') + '</td>' +
             '<td data-label="Type"><span class="pp-type-badge ' + (r.e.gstDir === 'output' ? 'text-bg-success' : 'text-bg-warning') + '">' + (r.e.gstDir === 'output' ? 'Output' : 'Input') + '</span></td>' +
+            '<td data-label="HSN" class="pp-num small">' + (PP.esc(r.e.hsn) || '<span class="text-muted">—</span>') + '</td>' +
             '<td data-label="Taxable" class="text-end pp-num">' + PP.fmt.money(r.e.taxable) + '</td><td data-label="Rate" class="text-end pp-num">' + r.e.gstRate + '%</td>' +
             '<td data-label="CGST" class="text-end pp-num">' + PP.fmt.amt(r.cgst) + '</td><td data-label="SGST" class="text-end pp-num">' + PP.fmt.amt(r.sgst) + '</td><td data-label="IGST" class="text-end pp-num">' + PP.fmt.amt(r.igst) + '</td></tr>';
         }).join('') + '</tbody></table></div>' +

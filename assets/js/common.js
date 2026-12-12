@@ -323,6 +323,22 @@ window.PP = window.PP || {};
       });
   };
 
+  /** Indian-system amount in words, e.g. "Rupees One Lakh Twenty Thousand Only". */
+  PP.amountInWords = function (amount) {
+    var ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    var tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    function two(n) { return n < 20 ? ones[n] : tens[Math.floor(n / 10)] + (n % 10 ? ' ' + ones[n % 10] : ''); }
+    function three(n) { return (n >= 100 ? ones[Math.floor(n / 100)] + ' Hundred' + (n % 100 ? ' ' : '') : '') + (n % 100 ? two(n % 100) : ''); }
+    var rupees = Math.floor(amount), paise = Math.round((amount - rupees) * 100);
+    if (!rupees && !paise) return 'Zero Rupees Only';
+    var parts = [], cr = Math.floor(rupees / 10000000), lk = Math.floor(rupees / 100000) % 100, th = Math.floor(rupees / 1000) % 100, rest = rupees % 1000;
+    if (cr) parts.push(three(cr) + ' Crore');
+    if (lk) parts.push(two(lk) + ' Lakh');
+    if (th) parts.push(two(th) + ' Thousand');
+    if (rest) parts.push(three(rest));
+    return 'Rupees ' + (parts.join(' ') || 'Zero') + (paise ? ' and ' + two(paise) + ' Paise' : '') + ' Only';
+  };
+
   /** Simple text match across several values. */
   PP.matches = function (q, values) {
     if (!q) return true;

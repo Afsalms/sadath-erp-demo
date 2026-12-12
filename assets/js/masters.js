@@ -248,6 +248,99 @@
     departments: simpleMaster({ coll: 'departments', title: 'Labour Department', singular: 'Department', icon: 'diagram-3', usedIn: 'labours',
       subtitle: 'Departments labours work in, e.g. Peeling, Press, Dryer, Driver.', field: 'departmentId', example: 'e.g. Peeling' }),
 
+    sizes: {
+      title: 'Size Master', singular: 'Size', coll: 'sizes', icon: 'aspect-ratio', perm: 'masters.manage',
+      subtitle: 'Sheet sizes as width × height in feet, e.g. 8 × 4 ft. Shared by every company.',
+      fields: [
+        { name: 'width', label: 'Width (ft)', type: 'number', min: 0, step: '0.25', required: true, col: 'col-sm-4', placeholder: 'e.g. 8' },
+        { name: 'height', label: 'Height (ft)', type: 'number', min: 0, step: '0.25', required: true, col: 'col-sm-4', placeholder: 'e.g. 4' },
+        { name: 'areaView', label: 'Area', readonly: true, col: 'col-sm-4', attrs: ' tabindex="-1"', help: 'Square feet per sheet' },
+        { name: 'name', label: 'Display name (optional)', placeholder: 'Filled automatically, e.g. 8 × 4 ft', help: 'Leave blank to use width × height.' },
+        STATUS
+      ],
+      rules: function () {
+        return {
+          width: { required: true, number: true, positive: true, max: 20 },
+          height: { required: true, number: true, positive: true, max: 20, custom: { fn: function () {
+            var w = Number($('#f_width').val()), h = Number($('#f_height').val());
+            if (!w || !h) return true;
+            var dup = DB.where('sizes', function (s) { return s.id !== currentId() && Number(s.width) === w && Number(s.height) === h; })[0];
+            return dup ? 'This size already exists as "' + dup.name + '".' : true;
+          } } },
+          name: { maxlength: 30, unique: { coll: 'sizes', field: 'name', exceptId: currentId, message: 'Another size already uses this name.' } }
+        };
+      },
+      formReady: function ($form) {
+        function sync() {
+          var w = Number($('#f_width').val()), h = Number($('#f_height').val());
+          $('#f_areaView').val(w && h ? PP.fmt.num(w * h, (w * h) % 1 ? 2 : 0) + ' sq ft' : '');
+          $('#f_name').attr('placeholder', w && h ? PP.sizeName(w, h) : 'Filled automatically, e.g. 8 × 4 ft');
+        }
+        $form.on('input change', '#f_width, #f_height', function () { sync(); if ($('#f_height').val()) $form.validate().element('#f_height'); });
+        sync();
+      },
+      search: function (r) { return [r.name, r.width, r.height]; },
+      sortKey: function (r) { return -(r.area || r.width * r.height); },
+      columns: function () {
+        return [
+          { label: 'Size', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>' + (r.system ? ' <span class="badge text-bg-light pp-badge">Default</span>' : ''); } },
+          { label: 'Width', cls: 'text-end', render: function (r) { return '<span class="pp-num">' + PP.fmt.num(r.width, r.width % 1 ? 2 : 0) + ' ft</span>'; } },
+          { label: 'Height', cls: 'text-end', render: function (r) { return '<span class="pp-num">' + PP.fmt.num(r.height, r.height % 1 ? 2 : 0) + ' ft</span>'; } },
+          { label: 'Area', cls: 'text-end', render: function (r) { var a = r.width * r.height; return '<span class="pp-num">' + PP.fmt.num(a, a % 1 ? 2 : 0) + ' sq ft</span>'; } },
+          { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
+        ];
+      },
+      toForm: function (r) { return $.extend({}, r, { name: r.name === PP.sizeName(r.width, r.height) ? '' : r.name }); },
+      toRecord: function (d) {
+        var w = PP.round2(d.width), h = PP.round2(d.height);
+        return { width: w, height: h, area: PP.round2(w * h), name: d.name || PP.sizeName(w, h), status: d.status };
+      },
+      inUse: function () { return 0; },
+      viewRows: function (r) {
+        var a = r.width * r.height;
+        return [['Size', PP.esc(r.name)], ['Width', PP.fmt.num(r.width, r.width % 1 ? 2 : 0) + ' ft (' + PP.fmt.num(r.width * 304.8, 0) + ' mm)'],
+          ['Height', PP.fmt.num(r.height, r.height % 1 ? 2 : 0) + ' ft (' + PP.fmt.num(r.height * 304.8, 0) + ' mm)'],
+          ['Area per sheet', PP.fmt.num(a, a % 1 ? 2 : 0) + ' sq ft (' + PP.fmt.num(a * 0.092903, 2) + ' sq m)'], ['Status', PP.statusBadge(r.status)]];
+      }
+    },
+
+    thicknesses: {
+      title: 'Thickness Master', singular: 'Thickness', coll: 'thicknesses', icon: 'layers', perm: 'masters.manage',
+      subtitle: 'Board and veneer thicknesses in millimetres, e.g. 18 mm. Shared by every company.',
+      fields: [
+        { name: 'mm', label: 'Thickness (mm)', type: 'number', min: 0, step: '0.1', required: true, col: 'col-sm-6', placeholder: 'e.g. 18' },
+        { name: 'name', label: 'Display name (optional)', col: 'col-sm-6', placeholder: 'Filled automatically, e.g. 18 mm', help: 'Leave blank to use the thickness, e.g. “18 mm”.' },
+        STATUS
+      ],
+      rules: function () {
+        return {
+          mm: { required: true, number: true, positive: true, max: 100,
+            unique: { coll: 'thicknesses', field: 'mm', exceptId: currentId, normalise: function (v) { return String(Number(v)); }, message: 'This thickness already exists.' } },
+          name: { maxlength: 30, unique: { coll: 'thicknesses', field: 'name', exceptId: currentId, message: 'Another thickness already uses this name.' } }
+        };
+      },
+      formReady: function ($form) {
+        function sync() { var mm = Number($('#f_mm').val()); $('#f_name').attr('placeholder', mm ? PP.thicknessName(mm) : 'Filled automatically, e.g. 18 mm'); }
+        $form.on('input', '#f_mm', sync);
+        sync();
+      },
+      search: function (r) { return [r.name, r.mm]; },
+      sortKey: function (r) { return r.mm; },
+      columns: function () {
+        return [
+          { label: 'Thickness', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>' + (r.system ? ' <span class="badge text-bg-light pp-badge">Default</span>' : ''); } },
+          { label: 'Millimetres', cls: 'text-end', render: function (r) { return '<span class="pp-num">' + PP.fmt.num(r.mm, r.mm % 1 ? 1 : 0) + ' mm</span>'; } },
+          { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
+        ];
+      },
+      toForm: function (r) { return $.extend({}, r, { name: r.name === PP.thicknessName(r.mm) ? '' : r.name }); },
+      toRecord: function (d) { var mm = PP.round2(d.mm); return { mm: mm, name: d.name || PP.thicknessName(mm), status: d.status }; },
+      inUse: function () { return 0; },
+      viewRows: function (r) {
+        return [['Thickness', PP.esc(r.name)], ['Millimetres', PP.fmt.num(r.mm, r.mm % 1 ? 1 : 0) + ' mm'], ['Inches (approx.)', PP.fmt.num(r.mm / 25.4, 2) + '″'], ['Status', PP.statusBadge(r.status)]];
+      }
+    },
+
     gstRates: {
       title: 'GST Rates Master', singular: 'GST Rate', coll: 'gstRates', page: 'gst-rates', lower: 'GST rate', icon: 'percent', perm: 'masters.manage',
       subtitle: 'Rates offered in every GST dropdown — purchase slips, weighbridge charges, income/expense entries and category defaults. Saved entries keep the rate they were saved with.',
@@ -287,7 +380,8 @@
       },
       inUse: function (id) { var r = DB.get('gstRates', id); return r ? PP.gstRateUsage(r.rate) : 0; },
       viewRows: function (r) {
-        var h = r.rate / 2, cats = DB.where('categories', function (c) { return Number(c.gstRate) === Number(r.rate); }).map(function (c) { return PP.esc(c.name); });
+        var h = r.rate / 2, cats = DB.where('categories', function (c) { return Number(c.gstRate) === Number(r.rate); }).map(function (c) { return PP.esc(c.name); })
+          .concat(DB.where('subcategories', function (s) { return s.ownGst && Number(s.gstRate) === Number(r.rate); }).map(function (s) { return PP.esc((DB.get('categories', s.categoryId) || {}).name + ' · ' + s.name); }));
         return [['Name', PP.esc(r.name)], ['Rate', PP.fmt.num(r.rate, r.rate % 1 ? 2 : 0) + '%'], ['Within Kerala', 'CGST ' + h + '% + SGST ' + h + '%'], ['Other states', 'IGST ' + r.rate + '%'],
           ['HSN / SAC', PP.esc(r.hsn) || '—'], ['Used for', PP.esc(r.description) || '—'], ['Category default for', cats.join(', ') || '—'],
           ['Weighbridge charges', Number(DB.setting('wbGstRate', 18)) === Number(r.rate) ? 'Yes — current weighbridge rate' : 'No'],
@@ -719,7 +813,7 @@
       var $p = $('#pp-page');
       $p.html(PP.pageHeader({
         title: 'Category & Subcategory', crumbs: [{ label: 'Masters' }, { label: 'Category & Subcategory' }],
-        subtitle: 'One level of subcategory only. The six system categories cannot be deleted.',
+        subtitle: 'One level of subcategory only. System categories (Wood, Unsize, Waste, Core, Veneer, Plywood, Resin) cannot be deleted. Subcategories use their category\'s HSN code and GST rate unless they have their own (marked “own”).',
         actions: can ? '<a class="btn btn-primary" href="?action=new-category"><i class="bi bi-plus-lg"></i> Add Category</a>' : ''
       }));
       $p.append('<div class="card pp-card mb-3"><div class="card-body py-2"><div class="pp-toolbar"><div class="pp-grow"><label class="form-label" for="q">Search</label><div class="pp-search"><i class="bi bi-search"></i><input class="form-control" id="q" type="search" placeholder="Search categories or subcategories…"></div></div>' +
@@ -735,10 +829,14 @@
           if (st && c.status !== st && !shownSubs.length) return '';
           var used = slipsUsing('categoryId', c.id);
           return '<div class="col-md-6 col-xl-4"><div class="card pp-card h-100 pp-cat-card"><div class="card-header">' +
-            '<span class="pp-section-icon"><i class="bi bi-tag"></i></span><h2 class="me-auto">' + PP.esc(c.name) + '</h2><span class="badge text-bg-light pp-badge" title="Default GST on purchases">GST ' + (c.gstRate || 0) + '%</span>' +
+            '<span class="pp-section-icon"><i class="bi bi-tag"></i></span><h2 class="me-auto">' + PP.esc(c.name) + '</h2>' +
+            '<span class="badge text-bg-light pp-badge pp-num" title="HSN code">HSN ' + (PP.esc(c.hsn) || '—') + '</span><span class="badge text-bg-light pp-badge" title="Default GST on purchases">GST ' + (c.gstRate || 0) + '%</span>' +
             (c.system ? '<span class="badge text-bg-light pp-badge" title="System default category"><i class="bi bi-lock-fill me-1"></i>System</span>' : '') + PP.statusBadge(c.status) + '</div>' +
             '<ul class="list-group list-group-flush">' + (shownSubs.length ? shownSubs.map(function (s) {
-              return '<li class="list-group-item"><span>' + PP.esc(s.name) + (s.status !== 'Active' ? ' <span class="badge text-bg-secondary pp-badge">Inactive</span>' : '') + '</span>' +
+              var tx = PP.itemTax(c.id, s.id);
+              var taxLine = '<span class="d-block small text-muted pp-num">HSN ' + (PP.esc(tx.hsn) || '—') + (s.ownHsn ? ' <span class="badge text-bg-warning pp-badge" title="Own HSN, not the category\'s">own</span>' : '') +
+                ' · GST ' + tx.gstRate + '%' + (s.ownGst ? ' <span class="badge text-bg-warning pp-badge" title="Own GST rate, not the category\'s">own</span>' : '') + '</span>';
+              return '<li class="list-group-item"><span>' + PP.esc(s.name) + (s.status !== 'Active' ? ' <span class="badge text-bg-secondary pp-badge">Inactive</span>' : '') + taxLine + '</span>' +
                 (can ? '<span class="d-flex gap-1"><a class="btn btn-sm btn-light btn-icon" href="?action=edit-sub&id=' + s.id + '" aria-label="Edit ' + PP.esc(s.name) + '"><i class="bi bi-pencil"></i></a>' +
                   '<button class="btn btn-sm btn-light btn-icon text-danger js-del-sub" data-id="' + s.id + '" aria-label="Delete ' + PP.esc(s.name) + '"><i class="bi bi-trash"></i></button></span>' : '') + '</li>';
             }).join('') : '<li class="list-group-item text-muted small">No subcategories' + (subs.length ? ' match' : '') + '</li>') + '</ul>' +
@@ -779,23 +877,38 @@
         PP.field({ name: 'name', label: 'Category Name', required: true, readonly: c && c.system, placeholder: 'e.g. Veneer',
           help: c && c.system ? 'System default — the name is fixed because weighing-slip calculations depend on it.' : '' }, c && c.name) +
         PP.field(STATUS, c && c.status) +
+        PP.field({ name: 'hsn', label: 'HSN code', placeholder: 'e.g. 4403', attrs: ' inputmode="numeric" maxlength="8" autocomplete="off"', help: '4, 6 or 8 digits.' }, c ? c.hsn : '') +
         PP.field({ name: 'gstRate', label: 'Default GST % on purchases', type: 'select', required: true, placeholderOption: false,
           options: PP.gstRateOptions(c ? c.gstRate || 0 : 18), help: 'Used on own-company purchase slips when the supplier has a GSTIN. Confirm rates with your accountant.' }, String(c ? c.gstRate || 0 : 18)) +
+        (c ? (function () {
+          var subs = DB.where('subcategories', function (s) { return s.categoryId === c.id; });
+          var follow = subs.filter(function (s) { return !s.ownHsn || !s.ownGst; }).length;
+          return subs.length ? '<div class="col-12"><div class="alert alert-light border small mb-0"><i class="bi bi-diagram-2 me-1"></i>' + follow + ' of ' + subs.length + ' subcategories follow this category\'s HSN and/or GST, so they change with it. Subcategories with their own values keep them.</div></div>' : '';
+        })() : '') +
         '<div class="col-12"><div class="form-text"><i class="bi bi-info-circle me-1"></i>System default: <b>' + (c && c.system ? 'Yes' : 'No') + '</b></div></div>' +
         '</div></div></div><div class="pp-form-actions"><a class="btn btn-light" href="?">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save category</button></div></form>');
       $('#catForm').validate({
-        rules: { name: { required: true, maxlength: 40, unique: { coll: 'categories', field: 'name', exceptId: id, message: 'This category already exists.' } } },
+        rules: { name: { required: true, maxlength: 40, unique: { coll: 'categories', field: 'name', exceptId: id, message: 'This category already exists.' } }, hsn: { hsn: true } },
         submitHandler: function () {
           if (!PP.Auth.check('masters.manage', 'save categories')) return false;
           var d = PP.formData($('#catForm'));
-          if (c) DB.update('categories', c.id, { name: c.system ? c.name : d.name, status: d.status, gstRate: Number(d.gstRate) });
-          else DB.insert('categories', { name: d.name, code: 'CUSTOM', system: false, status: d.status, gstRate: Number(d.gstRate), sort: 50 });
+          if (c) DB.update('categories', c.id, { name: c.system ? c.name : d.name, status: d.status, gstRate: Number(d.gstRate), hsn: d.hsn });
+          else DB.insert('categories', { name: d.name, code: 'CUSTOM', system: false, status: d.status, gstRate: Number(d.gstRate), hsn: d.hsn, sort: 50 });
           PP.go('masters/categories.html', 'Category saved.');
           return false;
         }
       });
     },
     subForm: function (id, catId) {
+      function logOptions(sel) {
+        var wood = DB.all('categories').filter(function (c) { return c.code === 'WOOD'; })[0];
+        return DB.where('subcategories', function (x) { return wood && x.categoryId === wood.id && (x.status === 'Active' || x.id === sel); })
+          .sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (x) { return { value: x.id, label: x.name }; });
+      }
+      function thkOptions(sel) {
+        return DB.where('thicknesses', function (t) { return t.status === 'Active' || t.id === sel; }).sort(function (a, b) { return a.mm - b.mm; })
+          .map(function (t) { return { value: t.id, label: t.name }; });
+      }
       var $p = $('#pp-page');
       if (!PP.Auth.can('masters.manage')) { $p.html(PP.accessDeniedHtml()); return; }
       var s = id ? DB.get('subcategories', id) : null;
@@ -803,16 +916,82 @@
       $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Masters' }, { label: 'Category & Subcategory', href: 'masters/categories.html' }, { label: title }] }));
       $p.append('<form id="subForm" class="pp-form-narrow" novalidate><div class="card pp-card"><div class="card-body"><div class="row g-3">' +
         PP.field({ name: 'categoryId', label: 'Category', type: 'select', required: true, options: PP.options('categories', { include: s ? s.categoryId : catId }) }, s ? s.categoryId : catId) +
-        PP.field({ name: 'name', label: 'Subcategory Name', required: true, placeholder: 'e.g. Panji' }, s && s.name) +
+        '<div class="col-12" id="veneerSpec" hidden><div class="row g-3">' +
+        PP.field({ name: 'logSubId', label: 'Log used', type: 'select', required: true, col: 'col-md-4', options: logOptions(s && s.logSubId), help: 'Wood subcategories' }, s && s.logSubId) +
+        PP.field({ name: 'lengthFt', label: 'Length (feet)', type: 'number', required: true, col: 'col-md-4', min: 0.5, step: '0.5', placeholder: 'e.g. 3', attrs: ' inputmode="decimal"' }, s && s.lengthFt) +
+        PP.field({ name: 'thicknessId', label: 'Thickness', type: 'select', required: true, col: 'col-md-4', options: thkOptions(s && s.thicknessId),
+          help: '<a href="' + PP.url('masters/thicknesses.html?action=new') + '">Add a thickness</a>' }, s && s.thicknessId) +
+        '</div></div>' +
+        PP.field({ name: 'name', label: 'Subcategory Name', required: true, placeholder: 'e.g. Panji', help: '<span id="nameHelp"></span>' }, s && s.name) +
         PP.field(STATUS, s && s.status) +
         '<div class="col-12 pp-hint"><i class="bi bi-diagram-2 me-1"></i>Subcategories have one level only — they cannot have their own subcategories.</div>' +
-        '</div></div></div><div class="pp-form-actions"><a class="btn btn-light" href="?">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save subcategory</button></div></form>');
+        '</div></div></div>' +
+        '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-percent"></i></span><h2>HSN &amp; GST</h2><span class="small text-muted ms-auto">Defaults come from the category</span></div><div class="card-body"><div class="row g-3">' +
+        '<div class="col-md-6"><div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" role="switch" id="sameHsn"' + (s && s.ownHsn ? '' : ' checked') + '><label class="form-check-label" for="sameHsn">Same HSN as category</label></div>' +
+        '<div class="pp-field" data-field="hsn"><label class="form-label" for="f_hsn">HSN code</label><input class="form-control pp-num" id="f_hsn" name="hsn" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="e.g. 4403"></div><div class="form-text" id="hsnNote"></div></div>' +
+        '<div class="col-md-6"><div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" role="switch" id="sameGst"' + (s && s.ownGst ? '' : ' checked') + '><label class="form-check-label" for="sameGst">Same GST rate as category</label></div>' +
+        '<div class="pp-field" data-field="gstRate"><label class="form-label" for="f_gstRate">GST % on purchases</label><select class="form-select" id="f_gstRate" name="gstRate"></select></div><div class="form-text" id="gstNote"></div></div>' +
+        '</div></div></div>' +
+        '<div class="pp-form-actions"><a class="btn btn-light" href="?">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save subcategory</button></div></form>');
+      var ownHsn = s && s.ownHsn ? s.hsn : '', ownGst = s && s.ownGst ? String(s.gstRate) : null;
+      /* Veneer: name is built from log used + length + thickness, e.g. Jungle-3feet-1.5mm */
+      function isVeneer() { var c = DB.get('categories', $('#f_categoryId').val()); return !!c && c.code === 'VENEER'; }
+      function veneerName() {
+        var log = DB.get('subcategories', $('#f_logSubId').val()), len = Number($('#f_lengthFt').val()), th = DB.get('thicknesses', $('#f_thicknessId').val());
+        if (!log || !(len > 0) || !th) return '';
+        return log.name + '-' + len + 'feet-' + Number(th.mm) + 'mm';
+      }
+      function syncVeneer() {
+        var v = isVeneer();
+        $('#veneerSpec').prop('hidden', !v);
+        $('#veneerSpec').find('select, input').prop('disabled', !v);
+        $('#f_name').prop('readonly', v);
+        if (v) $('#f_name').val(veneerName()).attr('placeholder', 'Filled in from log, length and thickness');
+        else $('#f_name').attr('placeholder', 'e.g. Panji');
+        $('#nameHelp').text(v ? 'Created automatically, e.g. Jungle-3feet-1.5mm' : '');
+      }
+      $('#f_categoryId').on('change', function () { if (isVeneer() && !(s && s.logSubId)) $('#f_name').val(''); syncVeneer(); });
+      $('#f_logSubId, #f_lengthFt, #f_thicknessId').on('input change', function () {
+        syncVeneer();
+        if ($('#f_name').val()) $('#subForm').validate().element('#f_name');
+      });
+      syncVeneer();
+      function syncTax() {
+        var cat = DB.get('categories', $('#f_categoryId').val()) || {};
+        var sameH = $('#sameHsn').is(':checked'), sameG = $('#sameGst').is(':checked');
+        var catGst = String(cat.gstRate || 0);
+        var gstVal = sameG ? catGst : (ownGst !== null ? ownGst : catGst);
+        $('#f_gstRate').html(PP.gstRateOptions(gstVal).map(function (o) { return '<option value="' + o.value + '"' + (o.value === gstVal ? ' selected' : '') + '>' + PP.esc(o.label) + '</option>'; }).join(''));
+        $('#f_hsn').val(sameH ? cat.hsn || '' : ownHsn).prop('readonly', sameH);
+        $('#f_gstRate').prop('disabled', sameG);
+        $('#hsnNote').text(sameH ? 'Follows ' + (cat.name || 'the category') + (cat.hsn ? ' (' + cat.hsn + ')' : '') + ' — changes when the category changes.' : 'This subcategory\'s own HSN.');
+        $('#gstNote').text(sameG ? 'Follows ' + (cat.name || 'the category') + ' (' + (cat.gstRate || 0) + '%) — changes when the category changes.' : 'This subcategory\'s own GST rate.');
+      }
+      $('#sameHsn, #sameGst').on('change', function () {
+        if (!$('#sameHsn').is(':checked') && !ownHsn) ownHsn = $('#f_hsn').val();
+        if (!$('#sameGst').is(':checked') && ownGst === null) ownGst = $('#f_gstRate').val();
+        syncTax();
+        if (!$('#sameHsn').is(':checked')) $('#f_hsn').trigger('focus');
+      });
+      $('#f_hsn').on('input', function () { if (!$('#sameHsn').is(':checked')) ownHsn = $(this).val(); });
+      $('#f_gstRate').on('change', function () { if (!$('#sameGst').is(':checked')) ownGst = $(this).val(); });
+      $('#f_categoryId').on('change', syncTax);
+      syncTax();
       $('#subForm').validate({
-        rules: { name: { required: true, maxlength: 40, unique: { coll: 'subcategories', field: 'name', exceptId: id, scope: function (r) { return r.categoryId === $('#f_categoryId').val(); }, message: 'This subcategory already exists under the selected category.' } } },
+        rules: {
+          name: { required: true, maxlength: 40, unique: { coll: 'subcategories', field: 'name', exceptId: id, scope: function (r) { return r.categoryId === $('#f_categoryId').val(); }, message: 'This subcategory already exists under the selected category.' } },
+          hsn: { hsn: true, required: function () { return !$('#sameHsn').is(':checked'); } },
+          lengthFt: { required: true, number: true, positive: true, max: 20 }
+        },
+        messages: { name: { required: function () { return isVeneer() ? 'Choose the log used, length and thickness.' : 'This field is required.'; } }, hsn: { required: 'Enter this subcategory\'s HSN, or switch on “Same HSN as category”.' } },
         submitHandler: function () {
           if (!PP.Auth.check('masters.manage', 'save subcategories')) return false;
           var d = PP.formData($('#subForm'));
-          var rec = { categoryId: d.categoryId, name: d.name, status: d.status };
+          var sameH = $('#sameHsn').is(':checked'), sameG = $('#sameGst').is(':checked');
+          var rec = { categoryId: d.categoryId, name: d.name, status: d.status,
+            ownHsn: !sameH, hsn: sameH ? '' : $('#f_hsn').val().trim(), ownGst: !sameG, gstRate: sameG ? null : Number($('#f_gstRate').val()),
+            logSubId: null, lengthFt: null, thicknessId: null };
+          if (isVeneer()) { rec.name = veneerName(); rec.logSubId = $('#f_logSubId').val(); rec.lengthFt = Number($('#f_lengthFt').val()); rec.thicknessId = $('#f_thicknessId').val(); }
           if (s) DB.update('subcategories', s.id, rec); else DB.insert('subcategories', rec);
           PP.go('masters/categories.html', 'Subcategory saved.');
           return false;
