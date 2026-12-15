@@ -457,3 +457,16 @@ div.invalid-feedback[id$="-error"] { display: block; }
 @media (max-width: 767.98px) {
   .table-cards tr.pp-subhead { background: transparent; border: 0; box-shadow: none; padding: .5rem 0 0; }
 }
+
+/* Yard stock check */
+.pp-yard-calc td { padding-top: .55rem; padding-bottom: .55rem; }
+.pp-yard-card .fs-3 { line-height: 1.2; }
+
+/* Veneer counting (production) */
+.pp-vcount tbody tr:not(.pp-row-filled) td { color: var(--bs-secondary-color); }
+.pp-vcount tbody tr.pp-row-filled { background: rgba(25, 135, 84, .04); }
+.pp-vcount .form-control-sm, .pp-vcount .form-select-sm { min-width: 70px; }
+.pp-vsum { background: var(--bs-tertiary-bg, #f8f9fa); }
+.pp-vsum-dl { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; align-items: baseline; }
+.pp-vsum-dl dt { font-weight: 500; margin: 0; }
+.pp-vsum-dl dd { margin: 0; text-align: right; }

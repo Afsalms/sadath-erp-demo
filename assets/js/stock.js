@@ -289,6 +289,176 @@ PP.pages = PP.pages || {};
       return PP.round2(total);
     }
   };
+  /** Veneer BOM ratio in force on a date (versions keep history; old production keeps its own ratio). */
+  PP.Production.sqftOn = function (b, date) {
+    var vs = (b.versions || []).slice().sort(function (x, y) { return x.from < y.from ? -1 : 1; });
+    if (!vs.length) return Number(b.sqftPerTon) || 0;
+    var hit = vs[0];
+    vs.forEach(function (v) { if (!date || v.from <= date) hit = v; });
+    return Number(hit.sqftPerTon) || 0;
+  };
+
+  /* ===================================================================
+     VENEER COUNT (client's veneer counter): a section = one timber,
+     thickness and log length; rows = sheet width × count (nos or bundles).
+       sq ft of a row = sheets × length(in) × width(in) × thickness(mm) ÷ 144
+     Each section maps to the veneer BOM of that timber + thickness + length;
+     logs, waste and short core follow the BOM.
+     =================================================================== */
+  var R3 = function (n) { return Math.round((Number(n) || 0) * 1000) / 1000; };
+  PP.Production.r3 = R3;
+  /** Veneer BOMs grouped for the form: timber → thickness → lengths. */
+  PP.Production.vbomInfo = function (b) {
+    var sub = DB.get('subcategories', b.subcategoryId) || {}, th = DB.get('thicknesses', sub.thicknessId) || {};
+    return { bom: b, woodSubId: b.logSubId, thicknessId: sub.thicknessId, mm: Number(th.mm) || 0, thkName: th.name || '', lengthIn: PP.round2((Number(sub.lengthFt) || 0) * 12), subcategoryId: b.subcategoryId, name: sub.name || b.name };
+  };
+  PP.Production.vbomList = function (includeIds) {
+    includeIds = includeIds || [];
+    return DB.where('veneerBoms', function (b) { return b.status === 'Active' || includeIds.indexOf(b.id) !== -1; }).map(PP.Production.vbomInfo);
+  };
+  PP.Production.sheetsOf = function (row) {
+    if (!row.unit || row.unit === 'nos') return Math.round(Number(row.count) || 0);
+    var b = DB.get('bundleSizes', row.unit);
+    return Math.round((Number(row.count) || 0) * (b ? Number(b.sheets) : 0));
+  };
+  PP.Production.rowSqft = function (sheets, lengthIn, widthIn, mm) { return R3(sheets * lengthIn * widthIn * mm / 144); };
+  /** Sections → outputs / logs / by-products, all by the BOM in force on the date. */
+  PP.Production.veneerCalc = function (sections, date) {
+    var outs = [], logs = [], by = [];
+    function addTo(list, key, q) { var ex = list.filter(function (y) { return y.key === key; })[0]; if (ex) ex.required = PP.round2(ex.required + q); else list.push({ key: key, required: PP.round2(q) }); }
+    (sections || []).forEach(function (sec) {
+      var b = DB.get('veneerBoms', sec.veneerBomId); if (!b) return;
+      var info = PP.Production.vbomInfo(b), total = 0;
+      sec.rows = (sec.rows || []).filter(function (r) { return Number(r.count) > 0; }).map(function (r) {
+        var sh = PP.Production.sheetsOf(r);
+        return { widthIn: Number(r.widthIn), unit: r.unit || 'nos', count: Number(r.count), sheets: sh, sqft: PP.Production.rowSqft(sh, info.lengthIn, Number(r.widthIn), info.mm) };
+      });
+      sec.rows.forEach(function (r) { total += r.sqft; });
+      sec.sqft = R3(total); sec.sheets = sec.rows.reduce(function (s, r) { return s + r.sheets; }, 0);
+      sec.subcategoryId = info.subcategoryId; sec.woodSubId = info.woodSubId; sec.thicknessId = info.thicknessId; sec.lengthIn = info.lengthIn; sec.mm = info.mm;
+      var ratio = PP.Production.sqftOn(b, date), kg = ratio > 0 ? sec.sqft * 1000 / ratio : 0;
+      sec.sqftPerTon = ratio; sec.logKg = PP.round2(kg);
+      if (!sec.sqft) return;
+      outs.push({ subcategoryId: info.subcategoryId, qty: sec.sqft, veneerBomId: b.id, logKey: PP.Production.vbomLogKey(b), needKg: PP.round2(kg), sqftPerTon: ratio, labour: PP.round2(sec.sqft * PP.Production.extraPerUnit(b)) });
+      addTo(logs, PP.Production.vbomLogKey(b), kg);
+      if (b.wasteKgPerTon) addTo(by, PP.Production.wasteKey(b), kg / 1000 * b.wasteKgPerTon);
+      if (b.shortCoreSqftPerTon) addTo(by, PP.Production.shortCoreKey(), kg / 1000 * b.shortCoreSqftPerTon);
+    });
+    logs.forEach(function (l) { l.qty = l.required; });
+    by.forEach(function (l) { l.qty = l.required; });
+    return { sections: sections, outputs: outs, consumption: logs, byproducts: by,
+      labour: PP.round2(outs.reduce(function (s, o) { return s + o.labour; }, 0)), sqft: R3(outs.reduce(function (s, o) { return s + o.qty; }, 0)) };
+  };
+
+  /* ===================================================================
+     YARD STOCK CHECK + BOM CALIBRATION (plan of 15 Dec)
+     Logs are one mixed pool per wood type. Over a period:
+       closing by BOM   = opening + received − other out − BOM consumption
+       logs actually used = opening + received − other out − estimated closing
+       variance         = closing by BOM − estimated closing  (+ = more used than the BOM said)
+     Suggested factor = Σ BOM consumption ÷ Σ actual use over the last 3 periods;
+     each veneer BOM on this log gets  new sq ft/ton = current × factor.
+     Closing a check posts the variance as a stock adjustment and, if chosen,
+     adds a new BOM version from the next day. History is never recalculated.
+     =================================================================== */
+  function addDays(d, n) { var x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return PP.isoDate(x); }
+  var Yard = {
+    WARN_PCT: 15,
+    tons: function (kg) { return PP.fmt.num((Number(kg) || 0) / 1000, 2) + ' t'; },
+    all: function (key) { return DB.where('yardChecks', function (c) { return !key || c.key === key; }).sort(function (a, b) { return (a.date + a.createdAt).localeCompare(b.date + b.createdAt); }); },
+    lastClosed: function (key, beforeDate) {
+      var list = Yard.all(key).filter(function (c) { return c.status === 'Closed' && (!beforeDate || c.date < beforeDate); });
+      return list[list.length - 1] || null;
+    },
+    bomsFor: function (key) { return DB.where('veneerBoms', function (v) { return v.status === 'Active' && PP.Production.vbomLogKey(v) === key; }); },
+    /** All the period figures for a check (pending or closed). */
+    compute: function (c) {
+      var prev = Yard.lastClosed(c.key, c.date), from = prev ? prev.date : null, to = c.date;
+      var r = { prev: prev, from: from, to: to, opening: prev ? Number(prev.estimatedKg) : 0, received: 0, bomCons: 0, otherOut: 0, veneer: 0 };
+      DB.all('stock').forEach(function (m) {
+        if (m.key !== c.key || (from && m.date <= from) || m.date > to) return;
+        r.received += Number(m.qtyIn) || 0;
+        if (m.kind === 'PROD_OUT') r.bomCons += Number(m.qtyOut) || 0; else r.otherOut += Number(m.qtyOut) || 0;
+      });
+      DB.all('productions').forEach(function (p) {
+        if (p.kind !== 'veneer' || (from && p.date <= from) || p.date > to) return;
+        (p.outputs || []).forEach(function (o) { if (o.logKey === c.key) r.veneer += Number(o.qty) || 0; });
+      });
+      r.days = from ? Math.round((new Date(to) - new Date(from)) / 864e5) : null;
+      r.system = PP.round2(r.opening + r.received - r.otherOut - r.bomCons);
+      r.estimated = Number(c.estimatedKg) || 0;
+      r.actual = PP.round2(r.opening + r.received - r.otherOut - r.estimated);
+      r.variance = PP.round2(r.system - r.estimated);
+      r.rate = Stock.avgCost(c.key);
+      r.varianceValue = PP.round2(r.variance * r.rate);
+      r.gapPct = r.bomCons > 0 ? (r.actual - r.bomCons) / r.bomCons * 100 : null;
+      r.warn = r.gapPct !== null && Math.abs(r.gapPct) > Yard.WARN_PCT;
+      // last 3 periods: this one + up to 2 earlier closed checks
+      var hist = Yard.all(c.key).filter(function (x) { return x.status === 'Closed' && x.date < c.date && x.id !== c.id; }).slice(-2);
+      var bomSum = r.bomCons, actSum = r.actual;
+      hist.forEach(function (h) { bomSum += Number(h.bomConsKg) || 0; actSum += Number(h.actualKg) || 0; });
+      r.periods = hist.length + 1;
+      r.factor = bomSum > 0 && actSum > 0 ? bomSum / actSum : null;
+      r.boms = Yard.bomsFor(c.key).map(function (b) {
+        var cur = PP.Production.sqftOn(b, to);
+        return { id: b.id, name: b.name || '', current: cur, suggested: r.factor ? Math.round(cur * r.factor) : cur };
+      });
+      return r;
+    },
+    /** Owner's decision: 'applied' | 'kept' | 'edited'; values = {bomId: sqftPerTon} for applied/edited. */
+    close: function (c, decision, values, user) {
+      var r = Yard.compute(c), key = PP.Stock.parseKey(c.key), adjId = null;
+      if (Math.abs(r.variance) >= 0.5) {
+        var out = r.variance > 0;
+        var a = { id: PP.uid('adj'), number: PP.nextNumber('STK', c.date, 'stockAdjustments', 'number'), date: c.date, direction: out ? 'Out' : 'In',
+          categoryId: key.categoryId, subcategoryId: key.subcategoryId, qty: Math.abs(r.variance), rate: out ? 0 : PP.round2(r.rate), unit: 'kg',
+          reason: 'Yard stock check', remarks: c.number + ' · ' + (out ? 'more logs used than the BOM said' : 'fewer logs used than the BOM said'),
+          yardCheckId: c.id, createdAt: new Date().toISOString(), createdBy: user.id, createdByName: user.name };
+        DB.insert('stockAdjustments', a);
+        Stock.postAdjustment(a);
+        adjId = a.id;
+      }
+      var changes = [];
+      if (decision !== 'kept') {
+        r.boms.forEach(function (b) {
+          var nv = Math.round(Number(values[b.id]));
+          if (!(nv > 0) || nv === Math.round(b.current)) return;
+          var bom = DB.get('veneerBoms', b.id), vs = (bom.versions || []).slice();
+          if (!vs.length) vs.push({ from: '2000-01-01', sqftPerTon: Number(bom.sqftPerTon), note: 'Starting ratio' });
+          var from = addDays(c.date, 1);
+          vs = vs.filter(function (v) { return v.from !== from; });
+          vs.push({ from: from, sqftPerTon: nv, by: user.name, note: (decision === 'applied' ? 'Suggested by ' : 'Set at ') + c.number });
+          var latest = vs.slice().sort(function (x, y) { return x.from < y.from ? -1 : 1; }).pop();
+          DB.update('veneerBoms', b.id, { versions: vs, sqftPerTon: latest.sqftPerTon });
+          changes.push({ bomId: b.id, name: b.name, from: b.current, to: nv, effective: from });
+        });
+      }
+      return DB.update('yardChecks', c.id, {
+        status: 'Closed', decision: decision, changes: changes, adjustmentId: adjId, closedAt: new Date().toISOString(), closedBy: user.name,
+        openingKg: r.opening, receivedKg: PP.round2(r.received), otherOutKg: PP.round2(r.otherOut), bomConsKg: PP.round2(r.bomCons), systemKg: r.system,
+        actualKg: r.actual, varianceKg: r.variance, varianceValue: r.varianceValue, veneerSqft: PP.round2(r.veneer), gapPct: r.gapPct, factor: r.factor, periodFrom: r.from
+      });
+    }
+  };
+  /** Undo the latest closed check of a wood type: remove its stock correction and BOM ratio change, back to waiting. */
+  Yard.canUndo = function (c) {
+    if (c.status !== 'Closed') return false;
+    var later = Yard.all(c.key).filter(function (x) { return x.id !== c.id && x.date > c.date; });
+    return !later.length;
+  };
+  Yard.undo = function (c) {
+    if (c.adjustmentId) { Stock.post('adjustment', c.adjustmentId, []); DB.remove('stockAdjustments', c.adjustmentId); }
+    (c.changes || []).forEach(function (x) {
+      var bom = DB.get('veneerBoms', x.bomId); if (!bom) return;
+      var vs = (bom.versions || []).filter(function (v) { return v.from !== x.effective; });
+      var latest = vs.slice().sort(function (a, b) { return a.from < b.from ? -1 : 1; }).pop();
+      DB.update('veneerBoms', bom.id, { versions: vs, sqftPerTon: latest ? latest.sqftPerTon : x.from });
+    });
+    return DB.update('yardChecks', c.id, { status: 'Pending', decision: null, changes: [], adjustmentId: null, closedAt: null, closedBy: null });
+  };
+  Yard.addDays = addDays;
+  PP.Yard = Yard;
+
   function veneerCat() { var c = DB.all('categories').filter(function (x) { return x.code === 'VENEER'; })[0]; return c ? c.id : 'cat_veneer'; }
   function plywoodCat() { var c = DB.all('categories').filter(function (x) { return x.code === 'PLYWOOD'; })[0]; return c ? c.id : 'cat_ply'; }
   PP.Production.veneerCat = veneerCat;

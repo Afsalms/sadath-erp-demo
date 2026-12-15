@@ -13,6 +13,10 @@ window.PP = window.PP || {};
   PP.DEFAULT_SIZES = [[8, 4], [7, 4], [6, 4], [8, 3], [7, 3], [6, 3]];
   PP.DEFAULT_THICKNESSES = [0.5, 1.5, 1.6, 4, 6, 9, 12, 16, 18, 19, 25];
   PP.sizeName = function (w, h) { return PP.fmt.num(w, w % 1 ? 2 : 0) + ' × ' + PP.fmt.num(h, h % 1 ? 2 : 0) + ' ft'; };
+  PP.DEFAULT_VENEER_WIDTHS = [24, 21, 18, 15, 12, 10, 9, 6];
+  PP.DEFAULT_BUNDLES = [20, 25];
+  PP.veneerWidthName = function (i) { return PP.fmt.num(i, i % 1 ? 1 : 0) + '″'; };
+  PP.bundleName = function (n) { return 'Bundle of ' + n; };
   PP.thicknessName = function (mm) { return PP.fmt.num(mm, mm % 1 ? 1 : 0) + ' mm'; };
   PP.ensureSizeMasters = function () {
     var DB = PP.DB;
@@ -21,6 +25,10 @@ window.PP = window.PP || {};
         return { id: 'size_' + s[0] + 'x' + s[1], name: PP.sizeName(s[0], s[1]), width: s[0], height: s[1], area: s[0] * s[1], status: 'Active', system: true };
       }));
     }
+    if (localStorage.getItem('pp_veneerWidths') === null)
+      DB.saveAll('veneerWidths', PP.DEFAULT_VENEER_WIDTHS.map(function (i) { return { id: 'vw_' + i, inches: i, status: 'Active', system: true }; }));
+    if (localStorage.getItem('pp_bundleSizes') === null)
+      DB.saveAll('bundleSizes', PP.DEFAULT_BUNDLES.map(function (n) { return { id: 'bdl_' + n, sheets: n, name: PP.bundleName(n), status: 'Active', system: true }; }));
     if (localStorage.getItem('pp_thicknesses') === null) {
       DB.saveAll('thicknesses', PP.DEFAULT_THICKNESSES.map(function (mm) {
         return { id: 'thk_' + String(mm).replace('.', '_'), name: PP.thicknessName(mm), mm: mm, status: 'Active', system: true };
@@ -365,20 +373,16 @@ window.PP = window.PP || {};
     ]);
     DB.saveAll('productions', []);
     var vdate = day(5);
-    var vouts = [['vbom_face', 22400], ['vbom_core', 40500]].map(function (o) {
-      var vb = DB.get('veneerBoms', o[0]);
-      return { subcategoryId: vb.subcategoryId, qty: o[1], veneerBomId: vb.id, logKey: PP.Production.vbomLogKey(vb), needKg: PP.round2(o[1] * 1000 / vb.sqftPerTon), labour: PP.round2(o[1] * vb.otherCost), bom: vb };
-    });
-    var byp = [];
-    vouts.forEach(function (o) {
-      if (o.bom.wasteKgPerTon) byp.push({ key: PP.Production.wasteKey(o.bom), required: PP.round2(o.needKg / 1000 * o.bom.wasteKgPerTon), qty: PP.round2(o.needKg / 1000 * o.bom.wasteKgPerTon) });
-      if (o.bom.shortCoreSqftPerTon) byp.push({ key: PP.Production.shortCoreKey(), required: PP.round2(o.needKg / 1000 * o.bom.shortCoreSqftPerTon), qty: PP.round2(o.needKg / 1000 * o.bom.shortCoreSqftPerTon - 120) });
-      delete o.bom;
-    });
+    // counted like the client's veneer counter: widths × count (nos or bundles); sq ft = sheets × length × width × mm ÷ 144
+    var vc = PP.Production.veneerCalc([
+      { veneerBomId: 'vbom_face', rows: [{ widthIn: 24, unit: 'bdl_25', count: 40 }, { widthIn: 21, unit: 'bdl_20', count: 40 }, { widthIn: 18, unit: 'nos', count: 800 },
+        { widthIn: 15, unit: 'nos', count: 500 }, { widthIn: 12, unit: 'nos', count: 300 }, { widthIn: 9, unit: 'nos', count: 100 }] },
+      { veneerBomId: 'vbom_core', rows: [{ widthIn: 24, unit: 'bdl_25', count: 24 }, { widthIn: 21, unit: 'bdl_20', count: 20 }, { widthIn: 18, unit: 'nos', count: 400 },
+        { widthIn: 15, unit: 'nos', count: 300 }, { widthIn: 12, unit: 'nos', count: 200 }, { widthIn: 9, unit: 'nos', count: 100 }, { widthIn: 6, unit: 'nos', count: 50 }] }
+    ], vdate);
     var vp = { id: PP.uid('prd'), kind: 'veneer', number: PP.nextNumber('VNR', vdate, 'productions', 'number'), date: vdate, remarks: 'Rotary peelers 1 & 2',
-      outputs: vouts, consumption: vouts.map(function (o) { return { key: o.logKey, required: o.needKg, qty: PP.round2(o.needKg + (o.veneerBomId === 'vbom_core' ? 150 : 0)) }; }), byproducts: byp,
-      otherCost: vouts.reduce(function (s, o) { return s + o.labour; }, 0), productName: 'Jungle-8feet-0.5mm, Rubber-8feet-1.6mm',
-      createdAt: at(5, 18, 40), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+      sections: vc.sections, outputs: vc.outputs, consumption: vc.consumption, byproducts: vc.byproducts, otherCost: vc.labour,
+      productName: 'Jungle-8feet-0.5mm, Rubber-8feet-1.6mm', createdAt: at(5, 18, 40), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
     DB.insert('productions', vp);
     DB.update('productions', vp.id, { materialsCost: PP.Production.postVeneer(vp) });
     // resin: two batches cooked 3 days ago
@@ -472,6 +476,23 @@ window.PP = window.PP || {};
     lw(3, 'Settlement', 'lab3', { amount: 1800, description: 'Old wages balance' });
     lw(2, 'Advance', 'lab8', { amount: 1500, description: '' });
     lw(1, 'Settlement', 'lab6', { amount: 800, description: 'Balance of last week' });
+
+    /* ---- log yard: BOM ratio history, one closed check (rubber) and one waiting for the owner (jungle) ---- */
+    DB.update('veneerBoms', 'vbom_face', { versions: [{ from: '2000-01-01', sqftPerTon: 9000, note: 'Starting ratio' }] });
+    DB.update('veneerBoms', 'vbom_core', { versions: [{ from: '2000-01-01', sqftPerTon: 3200, note: 'Starting ratio' }, { from: day(20), sqftPerTon: 3000, by: 'Anil Varghese', note: 'Edited by hand' }] });
+    DB.saveAll('yardChecks', []);
+    var owner = { id: 'emp_owner', name: 'Anil Varghese' };
+    function yard(woodSub, off, shortKg, hour, remarks, extra) {
+      var key = PP.Stock.key('cat_wood', woodSub), date = day(off);
+      var sys = PP.Stock.balance(key, PP.Yard.addDays(date, 1));
+      if (sys <= shortKg + 1000) return null;
+      var est = Math.round((sys - shortKg) / 100) * 100;
+      return DB.insert('yardChecks', $.extend({ key: key, date: date, estimatedKg: est, remarks: remarks, status: 'Pending',
+        number: PP.nextNumber('YRD', date, 'yardChecks', 'number'), createdAt: at(off, hour, 30), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' }, extra || {}));
+    }
+    var y1 = yard('sub_wood_rubber', 6, -400, 17, 'First count. Counted from the gate side');
+    if (y1) { PP.Yard.close(y1, 'kept', {}, owner); DB.update('yardChecks', y1.id, { closedAt: at(6, 19, 0) }); }
+    yard('sub_wood_jungle', 0, 250, 16, 'Back rows thinner than expected');
   }
 
   /* ---------------------------------------------------------------

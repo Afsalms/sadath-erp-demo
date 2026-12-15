@@ -27,6 +27,7 @@ window.PP = window.PP || {};
     { group: 'Inventory', key: 'stock.manage', label: 'Record stock adjustments' },
     { group: 'Production', key: 'production.view', label: 'View production and BOMs' },
     { group: 'Production', key: 'production.manage', label: 'Record production and edit BOMs' },
+    { group: 'Production', key: 'production.calibrate', label: 'Approve yard stock checks and change BOM ratios' },
     { group: 'Sales & Purchase', key: 'sales.view', label: 'View sales invoices' },
     { group: 'Sales & Purchase', key: 'sales.manage', label: 'Create, edit and delete sales invoices' },
     { group: 'Sales & Purchase', key: 'purchase.view', label: 'View purchases' },

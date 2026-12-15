@@ -83,6 +83,22 @@
       }
       if (cards) $p.append('<div class="row g-3 mb-3">' + cards + '</div>');
 
+      /* ---- 4. log yard: estimated stock and the last check's ₹ difference ---- */
+      if (PP.Company.has('veneer') && PP.Auth.can('production.view') && PP.Yard) {
+        var Y = PP.Yard, woods = DB.where('subcategories', function (x) { return x.categoryId === 'cat_wood' && x.status !== 'Inactive' && Y.bomsFor(PP.Stock.key('cat_wood', x.id)).length; });
+        if (woods.length) {
+          var pend = Y.all().filter(function (c) { return c.status !== 'Closed'; }).length;
+          var cells2 = woods.map(function (w) {
+            var k = PP.Stock.key('cat_wood', w.id), last = Y.lastClosed(k), v = last ? Number(last.varianceValue) : 0;
+            return '<div><div class="k">' + PP.esc(w.name) + ' logs (estimate)</div><div class="v">' + Y.tons(PP.Stock.balance(k)) + '</div>' +
+              '<div class="small ' + (!last ? 'text-muted' : v > 0.5 ? 'text-danger' : 'text-success') + '">' + (last ? 'Last check ' + PP.fmt.date(last.date) + ': ' + (Math.abs(Number(last.varianceKg)) < 0.5 ? 'matched' : PP.fmt.money(Math.abs(v)) + (v > 0 ? ' short' : ' extra')) : 'Not checked yet') + '</div></div>';
+          }).join('');
+          $p.append('<div class="card pp-card mb-3"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-rulers"></i></span><h2>Log yard</h2>' +
+            (pend ? '<span class="badge text-bg-warning pp-badge ms-2">' + pend + ' check' + (pend === 1 ? '' : 's') + ' waiting for owner</span>' : '') +
+            '<a class="ms-auto small" href="' + PP.url('production/yard.html') + '">Yard stock check</a></div><div class="card-body"><div class="pp-kv-strip">' + cells2 + '</div></div></div>');
+        }
+      }
+
       // charts + lists
       var html = '<div class="row g-3">';
       if (canSlips) {

@@ -272,7 +272,7 @@
     return S.items().filter(function (i) { return cats.indexOf(i.categoryId) !== -1 && (i.active || i.key === include); });
   }
   /** kg of logs for one sq ft of veneer = 1000 ÷ (sq ft per ton). */
-  function kgPerSqft(v) { return Number(v.sqftPerTon) > 0 ? 1000 / Number(v.sqftPerTon) : 0; }
+  function kgPerSqft(v, date) { var r = v.versions ? P.sqftOn(v, date) : Number(v.sqftPerTon); return r > 0 ? 1000 / r : 0; }
   function vbomCost(v) { return Number(kgPerSqft(v) * S.avgCost(P.vbomLogKey(v)) + P.extraPerUnit(v)); }
   function vbomName(v) { var s = DB.get('subcategories', v.subcategoryId); return s ? s.name : '?'; }
 
@@ -330,6 +330,7 @@
         PP.field({ name: 'subcategoryId', label: 'Veneer type', type: 'select', required: true, col: 'col-md-6', options: types, help: 'Veneer subcategories, e.g. Jungle-3feet-1.5mm' }, v.subcategoryId) +
         PP.field({ name: 'logKey', label: 'Log used', type: 'select', required: true, col: 'col-md-6', options: logItems(logKey).map(function (i) { return { value: i.key, label: i.label }; }), help: 'Filled in from the veneer type; change it if needed.' }, logKey) +
         PP.field({ name: 'sqftPerTon', label: 'Veneer: sq ft per ton', type: 'number', required: true, col: 'col-md-6', min: 1, step: '1', placeholder: 'e.g. 3000', attrs: ' inputmode="numeric"', help: 'Veneer you get from 1 ton (1,000 kg) of logs' }, v.sqftPerTon) +
+        (rec ? PP.field({ name: 'effectiveFrom', label: 'New ratio applies from', type: 'date', col: 'col-md-6 js-eff', help: 'Production before this date keeps the old ratio.' }, PP.today()) : '') +
         '</div></div></div>' +
         '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-recycle"></i></span><h2>By-products per ton of logs</h2></div><div class="card-body"><div class="row g-3">' +
         PP.field({ name: 'wasteKgPerTon', label: 'Waste (kg per ton)', type: 'number', col: 'col-md-4', min: 0, step: '1', placeholder: 'e.g. 250', help: 'Goes into Waste stock' }, v.wasteKgPerTon) +
@@ -376,6 +377,8 @@
       var $f = $('#vbForm');
       $f.on('change', '#f_subcategoryId', function () { fillLog(); cost(); });
       $f.on('change', '#f_logKey', function () { matchWaste(); });
+      function effSync() { var ch = rec && Number($('#f_sqftPerTon').val()) !== Number(rec.sqftPerTon); $('.js-eff').toggle(!!ch); }
+      $f.on('input change', '#f_sqftPerTon', effSync); effSync();
       $f.on('change', '#f_wasteSubId', function () { wasteTouched = true; });
       bindExpenses($f, cost);
       $f.on('input change', 'input, select', cost);
@@ -400,6 +403,17 @@
             status: $('[name=status]:checked').val(), remarks: $('#f_remarks').val() });
           out.otherCost = P.extraPerUnit(out);
           out.name = vbomName(out);
+          // ratio history: a change becomes a new version from its effective date
+          var vs = rec && rec.versions ? rec.versions.slice() : [];
+          if (!rec) vs = [{ from: '2000-01-01', sqftPerTon: out.sqftPerTon, by: PP.Auth.user().name, note: 'Starting ratio' }];
+          else if (Number(out.sqftPerTon) !== Number(rec.sqftPerTon)) {
+            if (!vs.length) vs.push({ from: '2000-01-01', sqftPerTon: Number(rec.sqftPerTon), note: 'Starting ratio' });
+            var eff = $('#f_effectiveFrom').val() || PP.today();
+            vs = vs.filter(function (x) { return x.from !== eff; });
+            vs.push({ from: eff, sqftPerTon: out.sqftPerTon, by: PP.Auth.user().name, note: 'Edited by hand' });
+          }
+          out.versions = vs;
+          if (vs.length) out.sqftPerTon = vs.slice().sort(function (x, y) { return x.from < y.from ? -1 : 1; }).pop().sqftPerTon;
           var saved = rec ? DB.update('veneerBoms', rec.id, out) : DB.insert('veneerBoms', out);
           PP.go('production/veneer-bom.html?id=' + saved.id, 'Veneer BOM for ' + saved.name + ' saved.');
           return false;
@@ -427,7 +441,13 @@
         '<dt class="fw-bold text-body">Cost per sq ft</dt><dd class="pp-num fw-bold">' + money4(vbomCost(v)) + '</dd>' +
         '<dt>Veneer in stock</dt><dd>' + S.fmtQty(S.balance(P.lineKey(v)), P.veneerCat()) + '</dd>' +
         '<dt>Used in</dt><dd>' + used + ' production run' + (used === 1 ? '' : 's') + '</dd>' +
-        (v.remarks ? '<dt>Notes</dt><dd>' + PP.esc(v.remarks) + '</dd>' : '') + '</dl></div></div>');
+        (v.remarks ? '<dt>Notes</dt><dd>' + PP.esc(v.remarks) + '</dd>' : '') + '</dl></div></div>' +
+        '<div class="card pp-card pp-form-narrow"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-clock-history"></i></span><h2>Ratio history</h2></div>' +
+        '<div class="pp-table-wrap"><table class="table pp-table table-cards mb-0"><thead><tr><th>From</th><th class="text-end">Sq ft per ton</th><th>Changed by</th><th>Why</th></tr></thead><tbody>' +
+        ((v.versions && v.versions.length ? v.versions : [{ from: '', sqftPerTon: v.sqftPerTon, note: 'Starting ratio' }]).slice().sort(function (a, b) { return a.from < b.from ? 1 : -1; }).map(function (x, i) {
+          return '<tr><td class="td-primary">' + (x.from && x.from > '2000-01-01' ? PP.fmt.date(x.from) : 'Start') + (i === 0 ? ' <span class="badge text-bg-success pp-badge">current</span>' : '') + '</td>' +
+            '<td class="text-end pp-num fw-semibold" data-label="Sq ft per ton">' + PP.fmt.num(x.sqftPerTon) + '</td><td data-label="Changed by">' + PP.esc(x.by || '—') + '</td><td data-label="Why"><span class="small">' + PP.esc(x.note || '') + '</span></td></tr>';
+        })).join('') + '</tbody></table></div><div class="pp-table-count">Production uses the ratio in force on its date; earlier entries are never recalculated.</div></div>');
       $('#delBtn').on('click', function () {
         if (!PP.Auth.check('production.manage', 'delete veneer BOMs')) return;
         if (used) { PP.toast('This veneer BOM has been used in production. Mark it Inactive instead.', 'warning'); return; }
@@ -711,130 +731,167 @@
       if (editing && (!rec || rec.kind !== 'veneer')) { $p.html(notFound('Production', 'veneer.html')); return; }
       var title = rec ? 'Edit ' + rec.number : 'Record Veneer Production';
       $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Production' }, { label: 'Veneer Production', href: 'production/veneer.html' }, { label: title }],
-        subtitle: 'Enter the sq ft of veneer made. Logs, waste and short core are worked out from each type\'s veneer BOM — change them if the actual figures were different.' }));
-      var used = rec ? (rec.outputs || []).map(function (o) { return o.subcategoryId; }) : [];
-      var types = subs('VENEER').filter(function (s) { return P.veneerBomFor(s.id) || used.indexOf(s.id) !== -1; });
-      if (!types.length) {
-        $p.append('<div class="card pp-card">' + PP.emptyHtml({ icon: 'diagram-3', title: 'No veneer BOM yet', text: 'Create a veneer BOM for each veneer type first.', action: '<a class="btn btn-primary" href="veneer-bom.html?action=new">New veneer BOM</a>' }) + '</div>');
+        subtitle: 'Count the sheets by width for each timber, thickness and log length. Sq ft = sheets × length × width × thickness ÷ 144. Logs go out, and veneer, waste and short core come in, by the veneer BOM.' }));
+      var recBoms = rec ? (rec.sections || []).map(function (x) { return x.veneerBomId; }) : [];
+      var list = P.vbomList(recBoms);
+      if (!list.length) {
+        $p.append('<div class="card pp-card">' + PP.emptyHtml({ icon: 'diagram-3', title: 'No veneer BOM yet', text: 'Create a veneer BOM for each timber and thickness first.', action: '<a class="btn btn-primary" href="veneer-bom.html?action=new">New veneer BOM</a>' }) + '</div>');
         return;
       }
-      var x = rec || { date: PP.today(), outputs: [{ subcategoryId: PP.qs('sub') || '', qty: '' }] };
+      var widths = DB.where('veneerWidths', function (w) { return w.status === 'Active'; }).map(function (w) { return Number(w.inches); }).sort(function (a, b) { return b - a; });
+      var units = [{ value: 'nos', label: 'nos' }].concat(DB.where('bundleSizes', function (b) { return b.status === 'Active'; }).sort(function (a, b) { return a.sheets - b.sheets; })
+        .map(function (b) { return { value: b.id, label: b.name }; }));
+      var timbers = [];
+      list.forEach(function (i) { if (timbers.indexOf(i.woodSubId) === -1) timbers.push(i.woodSubId); });
+      var timberOpts = timbers.map(function (id) { return { value: id, label: (DB.get('subcategories', id) || {}).name || id }; });
+      function thkOpts(wood) {
+        var seen = {}, out = [];
+        list.forEach(function (i) { if (i.woodSubId === wood && !seen[i.thicknessId]) { seen[i.thicknessId] = 1; out.push({ value: i.thicknessId, label: i.thkName, mm: i.mm }); } });
+        return out.sort(function (a, b) { return a.mm - b.mm; });
+      }
+      function lenOpts(wood, thk) {
+        return list.filter(function (i) { return i.woodSubId === wood && i.thicknessId === thk; }).sort(function (a, b) { return a.lengthIn - b.lengthIn; })
+          .map(function (i) { return { value: i.bom.id, label: PP.veneerWidthName(i.lengthIn) + ' (' + PP.fmt.num(i.lengthIn / 12, i.lengthIn % 12 ? 1 : 0) + ' ft)' }; });
+      }
+      var x = rec || { date: PP.today(), sections: [{}] };
       $p.append('<form id="vForm" novalidate><div class="row g-3"><div class="col-xl-8">' +
         '<div class="card pp-card"><div class="card-body"><div class="row g-3">' + PP.field({ name: 'date', label: 'Date', type: 'date', required: true, col: 'col-sm-4' }, x.date) +
         PP.field({ name: 'remarks', label: 'Remarks (optional)', col: 'col-sm-8', placeholder: 'e.g. Rotary peeler 1, day shift' }, x.remarks) + '</div></div></div>' +
-        '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-layers"></i></span><h2>Veneer made</h2><button class="btn btn-sm btn-light border ms-auto" type="button" id="addOut"><i class="bi bi-plus-lg"></i> Add veneer type</button></div><div class="card-body" id="outs"></div></div>' +
-        '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-tree"></i></span><h2>Logs used</h2><button class="btn btn-sm btn-light border ms-auto" type="button" id="resetQty"><i class="bi bi-arrow-counterclockwise"></i> Use BOM quantities</button></div><div id="cons"></div></div>' +
-        '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-recycle"></i></span><h2>By-products</h2></div><div id="byp"></div></div>' +
+        '<div id="secs"></div>' +
+        '<div class="mb-3"><button class="btn btn-light border" type="button" id="addSec"><i class="bi bi-plus-lg"></i> Add section (another timber, thickness or length)</button></div>' +
+        '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-tree"></i></span><h2>Logs used, by the BOM</h2></div><div id="cons"></div></div>' +
+        '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-recycle"></i></span><h2>Waste and short core, by the BOM</h2></div><div id="byp"></div></div>' +
         '<div class="card pp-card"><div class="card-body"><div class="row g-3">' + PP.field({ name: 'otherCost', label: 'Labour + other expenses for this run (₹)', type: 'money', required: true, col: 'col-sm-6', help: '<span id="otherHint"></span>' }, x.otherCost) + '</div></div></div>' +
-        '</div><div class="col-xl-4">' + stickyCard('Production cost', 'vSum') + '</div></div>' +
+        '</div><div class="col-xl-4">' + stickyCard('Totals', 'vSum') + '</div></div>' +
         '<div class="pp-form-actions"><a class="btn btn-light" href="' + (rec ? '?view=' + rec.id : '?') + '">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save production</button></div></form>');
-      var no = 0, actual = {}, actualBy = {};
-      if (rec) {
-        (rec.consumption || []).forEach(function (c) { actual[c.key] = c.qty; });
-        (rec.byproducts || []).forEach(function (c) { actualBy[c.key] = c.qty; });
+      var no = 0;
+      function rowHtml(w, r, extra) {
+        r = r || {};
+        return '<tr class="js-row"><td class="td-primary">' + (extra ? '<input class="form-control form-control-sm pp-num js-w" type="number" min="0.5" step="0.5" value="' + PP.esc(w || '') + '" aria-label="Width in inches" placeholder="inches" style="max-width:90px">'
+            : '<span class="fw-semibold pp-num">' + PP.veneerWidthName(w) + '</span><input type="hidden" class="js-w" value="' + w + '">') + '</td>' +
+          '<td data-label="Unit"><select class="form-select form-select-sm js-unit" aria-label="Unit">' + opt(units, r.unit || 'nos') + '</select></td>' +
+          '<td data-label="Count"><input class="form-control form-control-sm pp-num text-end js-count" type="number" min="0" step="1" inputmode="numeric" value="' + PP.esc(r.count || '') + '" placeholder="0" aria-label="Count"></td>' +
+          '<td class="text-end pp-num small text-muted js-sheets" data-label="Sheets"></td><td class="text-end pp-num fw-semibold js-sqft" data-label="Sq ft"></td></tr>';
       }
-      var typeOpts = types.map(function (s) { return { value: s.id, label: s.name }; });
-      function outHtml(o) {
-        var i = no++;
-        return '<div class="row g-2 align-items-end js-out mb-2"><div class="col-sm-7"><label class="form-label small">Veneer type</label><select class="form-select js-sub" name="out_sub_' + i + '" required>' + opt(typeOpts, o.subcategoryId, 'Choose veneer…') + '</select><div class="form-text js-bom"></div></div>' +
-          '<div class="col-8 col-sm-4"><label class="form-label small">Sq ft made</label><input class="form-control pp-num js-qty" type="number" min="0.01" step="0.01" name="out_qty_' + i + '" value="' + PP.esc(o.qty) + '" required placeholder="0"></div>' +
-          '<div class="col-4 col-sm-1"><button class="btn btn-light border w-100 js-del" type="button" aria-label="Remove"><i class="bi bi-x-lg"></i></button></div></div>';
+      function secHtml(sec) {
+        var i = no++, info = sec.veneerBomId ? list.filter(function (l) { return l.bom.id === sec.veneerBomId; })[0] : null;
+        var wood = info ? info.woodSubId : (timbers.length === 1 ? timbers[0] : ''), thk = info ? info.thicknessId : '';
+        var byW = {}; (sec.rows || []).forEach(function (r) { byW[Number(r.widthIn)] = r; });
+        var rowsH = widths.map(function (w) { return rowHtml(w, byW[w]); }).join('') +
+          (sec.rows || []).filter(function (r) { return widths.indexOf(Number(r.widthIn)) === -1; }).map(function (r) { return rowHtml(r.widthIn, r, true); }).join('');
+        return '<div class="card pp-card js-sec" data-i="' + i + '"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-layers"></i></span><h2 class="js-sec-title">Section</h2>' +
+          '<button class="btn btn-sm btn-light border ms-auto js-del-sec" type="button"><i class="bi bi-x-lg"></i> Remove</button></div>' +
+          '<div class="card-body pb-2"><div class="row g-2">' +
+          '<div class="col-sm-4"><label class="form-label small">Timber</label><select class="form-select js-wood" name="wood_' + i + '" required>' + opt(timberOpts, wood, 'Choose timber…') + '</select></div>' +
+          '<div class="col-6 col-sm-4"><label class="form-label small">Thickness</label><select class="form-select js-thk" name="thk_' + i + '" required data-sel="' + PP.esc(thk) + '"></select></div>' +
+          '<div class="col-6 col-sm-4"><label class="form-label small">Log length</label><select class="form-select js-len" name="len_' + i + '" required data-sel="' + PP.esc(sec.veneerBomId || '') + '"></select></div>' +
+          '<div class="col-12 form-text js-bom mt-1"></div></div></div>' +
+          '<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0 pp-vcount"><thead><tr><th>Width</th><th style="width:175px">Unit</th><th class="text-end" style="width:120px">Count</th><th class="text-end">Sheets</th><th class="text-end">Sq ft</th></tr></thead><tbody>' + rowsH + '</tbody></table></div>' +
+          '<div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center"><button class="btn btn-sm btn-light border js-add-row" type="button"><i class="bi bi-plus-lg"></i> Other width</button><span class="ms-auto small text-muted js-sub"></span></div>' +
+          '<div class="card-body border-top pp-vsum js-secsum"></div></div>';
       }
-      (x.outputs || []).forEach(function (o) { $('#outs').append(outHtml(o)); });
-      function bomOf(subId) {
-        var b = P.veneerBomFor(subId);
-        if (!b && rec) { var o = (rec.outputs || []).filter(function (y) { return y.subcategoryId === subId; })[0]; if (o) b = DB.get('veneerBoms', o.veneerBomId); }
-        return b;
+      (x.sections && x.sections.length ? x.sections : [{}]).forEach(function (sec) { $('#secs').append(secHtml(sec)); });
+      function fillSelects($sec) {
+        var wood = $sec.find('.js-wood').val(), $t = $sec.find('.js-thk'), tsel = $t.val() || $t.data('sel'), to = wood ? thkOpts(wood) : [];
+        if (to.length === 1) tsel = to[0].value;
+        $t.html(opt(to, tsel, wood ? 'Choose thickness…' : 'Choose timber first')).prop('disabled', !wood).data('sel', '');
+        var thk = $t.val(), $l = $sec.find('.js-len'), lsel = $l.val() || $l.data('sel'), lo = wood && thk ? lenOpts(wood, thk) : [];
+        if (lo.length === 1) lsel = lo[0].value;
+        $l.html(opt(lo, lsel, thk ? 'Choose length…' : 'Choose thickness first')).prop('disabled', !thk).data('sel', '');
       }
-      function outputs() {
-        return $('#outs .js-out').map(function () {
-          var sub = $(this).find('.js-sub').val(), q = PP.round2(Number($(this).find('.js-qty').val()) || 0);
-          return { subcategoryId: sub, qty: q, bom: sub ? bomOf(sub) : null };
+      function readSections() {
+        return $('#secs .js-sec').map(function () {
+          var $s = $(this);
+          return { veneerBomId: $s.find('.js-len').val() || null, rows: $s.find('tr.js-row').map(function () {
+            return { widthIn: Number($(this).find('.js-w').val()) || 0, unit: $(this).find('.js-unit').val(), count: Number($(this).find('.js-count').val()) || 0 };
+          }).get() };
         }).get();
       }
-      function addTo(list, key, q) { var ex = list.filter(function (y) { return y.key === key; })[0]; if (ex) ex.required = PP.round2(ex.required + q); else list.push({ key: key, required: PP.round2(q) }); }
-      /** Logs = sq ft ÷ sq ft per ton × 1000; by-products = tons of logs × per-ton figures. */
-      function needed() {
-        var logs = [], by = [];
-        outputs().forEach(function (o) {
-          if (!o.bom || !o.qty) return;
-          var kg = o.qty * kgPerSqft(o.bom);
-          addTo(logs, P.vbomLogKey(o.bom), kg);
-          if (o.bom.wasteKgPerTon) addTo(by, P.wasteKey(o.bom), kg / 1000 * o.bom.wasteKgPerTon);
-          if (o.bom.shortCoreSqftPerTon) addTo(by, P.shortCoreKey(), kg / 1000 * o.bom.shortCoreSqftPerTon);
-        });
-        return { logs: logs, by: by };
+      function f3(n) { return PP.fmt.num(n, 3); }
+      function sumBox(sqftV, kg, logKey, ratio) {
+        var rate = logKey ? S.avgCost(logKey, rec && rec.id) : 0, t = kg / 1000;
+        return '<dl class="pp-dl pp-vsum-dl mb-0"><dt>Total sq ft</dt><dd class="pp-num fw-bold fs-5 text-warning-emphasis">' + f3(sqftV) + '</dd>' +
+          '<dt>Log tons (BOM)</dt><dd class="pp-num">' + PP.fmt.num(t, 3) + '</dd>' +
+          '<dt>Price / ton</dt><dd class="pp-num">' + PP.fmt.money(rate * 1000) + '</dd>' +
+          '<dt class="text-success">Sq ft / ton</dt><dd class="pp-num text-success fw-semibold">' + (ratio ? PP.fmt.num(ratio, 2) : t ? PP.fmt.num(sqftV / t, 2) : '—') + '</dd>' +
+          '<dt class="text-success">Price / sq ft</dt><dd class="pp-num text-success fw-semibold">' + (sqftV ? money4(kg * rate / sqftV) : '—') + '</dd></dl>';
       }
-      var otherTouched = !!(rec && PP.round2(rec.otherCost) !== PP.round2((rec.outputs || []).reduce(function (s, o) { return s + (o.labour || 0); }, 0)));
-      function table(list, cls, act, unitHead, stockCol) {
-        return '<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Item</th><th class="text-end">BOM</th><th class="text-end" style="width:170px">Actual ' + unitHead + '</th>' + (stockCol ? '<th class="text-end">In stock</th>' : '') + '</tr></thead><tbody>' +
-          list.map(function (m, i) {
-            var cat = S.parseKey(m.key).categoryId, val = act[m.key] !== undefined ? act[m.key] : m.required;
-            return '<tr class="' + cls + '" data-key="' + PP.esc(m.key) + '" data-req="' + m.required + '"><td class="td-primary">' + PP.esc(S.labelOf(m.key)) + '</td><td class="text-end pp-num" data-label="BOM">' + qtyText(m.required, cat) + '</td>' +
-              '<td data-label="Actual"><input class="form-control form-control-sm text-end pp-num js-act" type="number" min="0" step="0.01" name="' + cls + '_' + i + '" value="' + val + '" aria-label="Actual ' + PP.esc(S.labelOf(m.key)) + '"></td>' +
-              (stockCol ? '<td class="text-end pp-num js-av" data-label="In stock">' + qtyText(S.balance(m.key, null, rec && rec.id), cat) + '</td>' : '') + '</tr>';
+      function rtable(lst, stockCol) {
+        return '<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Item</th><th class="text-end">Quantity</th>' + (stockCol ? '<th class="text-end">In stock</th>' : '') + '</tr></thead><tbody>' +
+          lst.map(function (m) {
+            var cat = S.parseKey(m.key).categoryId, av = S.balance(m.key, null, rec && rec.id), bad = stockCol && m.required > av + 1e-9;
+            return '<tr class="js-logrow' + (bad ? ' table-danger' : '') + '" data-bad="' + (bad ? 1 : 0) + '"><td class="td-primary">' + PP.esc(S.labelOf(m.key)) + '</td><td class="text-end pp-num fw-semibold" data-label="Quantity">' + qtyText(m.required, cat) + '</td>' +
+              (stockCol ? '<td class="text-end pp-num' + (bad ? ' text-danger fw-semibold' : '') + '" data-label="In stock">' + qtyText(av, cat) + '</td>' : '') + '</tr>';
           }).join('') + '</tbody></table></div>';
       }
+      var otherTouched = !!(rec && PP.round2(rec.otherCost) !== PP.round2((rec.outputs || []).reduce(function (s, o) { return s + (o.labour || 0); }, 0)));
+      var calc = null;
       function draw() {
-        $('#outs .js-out').each(function () {
-          var sub = $(this).find('.js-sub').val(), b = sub ? bomOf(sub) : null;
-          $(this).find('.js-bom').html(b ? PP.fmt.num(b.sqftPerTon) + ' sq ft per ton of ' + PP.esc(S.labelOf(P.vbomLogKey(b)).replace(/^\w+ · /, '')) + ' · labour + other ' + money4(P.extraPerUnit(b)) + '/sq ft' : '');
+        var date = $('#f_date').val(), secs = readSections();
+        calc = P.veneerCalc(secs, date);
+        $('#secs .js-sec').each(function (k) {
+          var $s = $(this), sec = secs[k], b = sec.veneerBomId ? DB.get('veneerBoms', sec.veneerBomId) : null, info = b ? P.vbomInfo(b) : null;
+          $s.find('.js-sec-title').text('Section ' + (k + 1) + (info ? ' — ' + PP.veneerWidthName(info.lengthIn) + ' · ' + info.thkName + ' · ' + ((DB.get('subcategories', info.woodSubId) || {}).name || '') : ''));
+          $s.find('.js-bom').html(b ? 'Veneer BOM <a href="veneer-bom.html?id=' + b.id + '">' + PP.esc(info.name) + '</a>: ' + PP.fmt.num(P.sqftOn(b, date)) + ' sq ft per ton of logs' : '');
+          $s.find('tr.js-row').each(function () {
+            var w = Number($(this).find('.js-w').val()) || 0, r = { unit: $(this).find('.js-unit').val(), count: Number($(this).find('.js-count').val()) || 0 };
+            var sh = P.sheetsOf(r), q = info ? P.rowSqft(sh, info.lengthIn, w, info.mm) : 0;
+            $(this).toggleClass('pp-row-filled', r.count > 0);
+            $(this).find('.js-sheets').text(r.count > 0 && r.unit !== 'nos' ? sh + ' sheets' : '');
+            $(this).find('.js-sqft').text(r.count > 0 && info ? f3(q) : '');
+          });
+          $s.find('.js-sub').text(info ? 'Subtotal: ' + f3(sec.sqft || 0) + ' sq ft · ' + (sec.sheets || 0) + ' sheets' : '');
+          $s.find('.js-secsum').html(info && sec.sqft ? sumBox(sec.sqft, sec.logKg, P.vbomLogKey(b), sec.sqftPerTon) : '<div class="small text-muted">' + (info ? 'Enter the count for each width.' : 'Choose timber, thickness and log length.') + '</div>');
         });
-        var nd = needed();
-        $('#cons').html(nd.logs.length ? table(nd.logs, 'js-log', actual, '(kg)', true) : '<div class="p-3 small text-muted">Choose the veneer types and sq ft made.</div>');
-        $('#byp').html(nd.by.length ? table(nd.by, 'js-by', actualBy, '', false) + '<div class="pp-table-count">By-products come into stock at no cost.</div>' : '<div class="p-3 small text-muted">No by-products in these veneer BOMs.</div>');
+        $('#cons').html(calc.consumption.length ? rtable(calc.consumption, true) : '<div class="p-3 small text-muted">Logs are worked out from the sections above.</div>');
+        $('#byp').html(calc.byproducts.length ? rtable(calc.byproducts, false) + '<div class="pp-table-count">Waste and short core come into stock at no cost.</div>' : '<div class="p-3 small text-muted">No waste or short core in these BOMs.</div>');
         summary();
       }
-      function rows(cls) { return $('tr.' + cls).map(function () { return { key: $(this).data('key'), required: Number($(this).data('req')), qty: PP.round2(Number($(this).find('.js-act').val()) || 0) }; }).get(); }
-      function bomExtra() { return PP.round2(outputs().reduce(function (s, o) { return s + (o.bom ? o.qty * P.extraPerUnit(o.bom) : 0); }, 0)); }
       function summary() {
-        if (!otherTouched) $('#f_otherCost').val(bomExtra() || '');
-        $('#otherHint').text('From the veneer BOMs: ' + PP.fmt.money(bomExtra()));
-        var mat = 0, short = 0, kg = 0;
-        $('tr.js-log').each(function () {
-          var k = $(this).data('key'), u = Number($(this).find('.js-act').val()) || 0, bad = u > S.balance(k, null, rec && rec.id) + 1e-9;
-          if (bad) short++;
-          $(this).find('.js-act').toggleClass('is-invalid', bad); $(this).find('.js-av').toggleClass('text-danger fw-semibold', bad);
-          mat += u * S.avgCost(k, rec && rec.id); kg += u;
-        });
-        var other = Number($('#f_otherCost').val()) || 0, made = outputs().reduce(function (s, o) { return s + o.qty; }, 0);
-        $('#vSum').html('<dl class="pp-dl small mb-2"><dt>Logs ' + PP.fmt.kg(kg) + '</dt><dd class="text-end pp-num">' + PP.fmt.money(mat) + '</dd><dt>Labour + other</dt><dd class="text-end pp-num">' + PP.fmt.money(other) + '</dd>' +
-          '<dt>Veneer made</dt><dd class="text-end pp-num">' + sqft(made) + '</dd></dl>' +
-          '<div class="pp-calc"><div class="pp-calc-label">Average cost per sq ft</div><div class="pp-calc-value">' + money4(made ? (mat + other) / made : 0) + '</div><div class="pp-calc-formula">Total ' + PP.fmt.money(mat + other) + ' · shared between types by their BOM</div></div>' +
-          (short ? '<div class="alert alert-danger small mt-3 mb-0"><i class="bi bi-exclamation-triangle me-1"></i>' + short + ' log item' + (short > 1 ? 's are' : ' is') + ' short in stock.</div>' : ''));
+        if (!otherTouched) $('#f_otherCost').val(calc.labour || '');
+        $('#otherHint').text('From the veneer BOMs: ' + PP.fmt.money(calc.labour));
+        var kg = 0, mat = 0;
+        calc.consumption.forEach(function (c) { kg += c.required; mat += c.required * S.avgCost(c.key, rec && rec.id); });
+        var other = Number($('#f_otherCost').val()) || 0, short = $('tr.js-logrow[data-bad=1]').length;
+        $('#vSum').html('<dl class="pp-dl pp-vsum-dl mb-2"><dt>Total sq ft</dt><dd class="pp-num fw-bold fs-5">' + f3(calc.sqft) + '</dd><dt>Log tons (BOM)</dt><dd class="pp-num">' + PP.fmt.num(kg / 1000, 3) + '</dd>' +
+          '<dt>Log cost</dt><dd class="pp-num">' + PP.fmt.money(mat) + '</dd><dt>Labour + other</dt><dd class="pp-num">' + PP.fmt.money(other) + '</dd>' +
+          '<dt class="text-success">Sq ft / ton</dt><dd class="pp-num text-success fw-semibold">' + (kg ? PP.fmt.num(calc.sqft / (kg / 1000), 2) : '—') + '</dd></dl>' +
+          '<div class="pp-calc"><div class="pp-calc-label">Cost per sq ft</div><div class="pp-calc-value">' + money4(calc.sqft ? (mat + other) / calc.sqft : 0) + '</div><div class="pp-calc-formula">Logs ' + money4(calc.sqft ? mat / calc.sqft : 0) + ' + labour/other ' + money4(calc.sqft ? other / calc.sqft : 0) + '</div></div>' +
+          (short ? '<div class="alert alert-danger small mt-3 mb-0"><i class="bi bi-exclamation-triangle me-1"></i>Not enough logs in stock for this production.</div>' : ''));
       }
       var $f = $('#vForm');
-      $('#addOut').on('click', function () { $('#outs').append(outHtml({ qty: '' })); draw(); });
-      $f.on('click', '.js-del', function () {
-        if ($('#outs .js-out').length === 1) { PP.toast('Keep at least one veneer type.', 'warning'); return; }
-        $(this).closest('.js-out').remove(); actual = {}; actualBy = {}; draw();
+      $('#secs .js-sec').each(function () { fillSelects($(this)); });
+      $('#addSec').on('click', function () { var $s = $(secHtml({})); $('#secs').append($s); fillSelects($s); draw(); });
+      $f.on('click', '.js-del-sec', function () {
+        if ($('#secs .js-sec').length === 1) { PP.toast('Keep at least one section.', 'warning'); return; }
+        $(this).closest('.js-sec').remove(); draw();
       });
-      // redraw while typing / on picking a type — not again on leaving the field, which would replace the field being clicked next
-      $f.on('change', '#outs .js-sub', function () { actual = {}; actualBy = {}; draw(); });
-      $f.on('input', '#outs .js-qty', function () { actual = {}; actualBy = {}; draw(); });
-      $f.on('input', 'tr.js-log .js-act', function () { actual[$(this).closest('tr').data('key')] = Number($(this).val()) || 0; summary(); });
-      $f.on('input', 'tr.js-by .js-act', function () { actualBy[$(this).closest('tr').data('key')] = Number($(this).val()) || 0; });
+      $f.on('click', '.js-add-row', function () { $(this).closest('.js-sec').find('tbody').append(rowHtml('', null, true)); });
+      $f.on('change', '.js-wood', function () { var $s = $(this).closest('.js-sec'); $s.find('.js-thk').val(''); $s.find('.js-len').val(''); fillSelects($s); draw(); });
+      $f.on('change', '.js-thk', function () { var $s = $(this).closest('.js-sec'); $s.find('.js-len').val(''); fillSelects($s); draw(); });
+      $f.on('change', '.js-len, .js-unit, #f_date', draw);
+      $f.on('input', '.js-count, input.js-w', draw);
       $f.on('input', '#f_otherCost', function () { otherTouched = true; summary(); });
-      $('#resetQty').on('click', function () { actual = {}; actualBy = {}; otherTouched = false; draw(); });
       draw();
       $f.validate({
         rules: { otherCost: { required: true, number: true, nonNegative: true } },
         submitHandler: function () {
           if (!PP.Auth.check('production.manage', 'record production')) return false;
-          var outs = outputs(), cons = rows('js-log');
-          if (outs.some(function (o) { return !o.subcategoryId || !(o.qty > 0); })) { PP.toast('Choose a veneer type and enter the sq ft made on every line.', 'danger'); return false; }
-          var ids = outs.map(function (o) { return o.subcategoryId; });
-          if (ids.some(function (v, i) { return ids.indexOf(v) !== i; })) { PP.toast('Each veneer type can be listed once. Add the sq ft together.', 'danger'); return false; }
-          if (outs.some(function (o) { return !o.bom; })) { PP.toast('Every veneer type needs an active veneer BOM.', 'danger'); return false; }
-          var short = cons.filter(function (c) { return c.qty > S.balance(c.key, null, rec && rec.id) + 1e-9; })[0];
+          var secs = readSections();
+          if (secs.some(function (s) { return !s.veneerBomId; })) { PP.toast('Choose timber, thickness and log length in every section.', 'danger'); return false; }
+          if (secs.some(function (s) { return s.rows.some(function (r) { return r.count > 0 && !(r.widthIn > 0); }); })) { PP.toast('Enter the width (inches) for every extra row with a count.', 'danger'); return false; }
+          if (secs.some(function (s) { return s.rows.some(function (r) { return r.count % 1; }); })) { PP.toast('Counts must be whole numbers.', 'danger'); return false; }
+          var c = P.veneerCalc(secs, $('#f_date').val());
+          if (c.sections.some(function (s) { return !s.sqft; })) { PP.toast('Enter at least one count in every section, or remove the empty section.', 'danger'); return false; }
+          var short = c.consumption.filter(function (l) { return l.qty > S.balance(l.key, null, rec && rec.id) + 1e-9; })[0];
           if (short) { PP.toast('Not enough ' + S.labelOf(short.key) + ' in stock (' + PP.fmt.kg(S.balance(short.key, null, rec && rec.id)) + ').', 'danger'); return false; }
           var out = { kind: 'veneer', date: $('#f_date').val(), remarks: $('#f_remarks').val(), otherCost: PP.round2($('#f_otherCost').val()),
-            outputs: outs.map(function (o) { return { subcategoryId: o.subcategoryId, qty: o.qty, veneerBomId: o.bom.id, logKey: P.vbomLogKey(o.bom), needKg: PP.round2(o.qty * kgPerSqft(o.bom)), labour: PP.round2(o.qty * P.extraPerUnit(o.bom)) }; }),
-            consumption: cons, byproducts: rows('js-by'), productName: outs.map(function (o) { return lineLabel(o); }).join(', ') };
+            sections: c.sections, outputs: c.outputs, consumption: c.consumption, byproducts: c.byproducts,
+            productName: c.outputs.map(function (o) { return lineLabel(o); }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ') };
           var saved = rec ? DB.update('productions', rec.id, out)
             : DB.insert('productions', $.extend(out, { number: PP.nextNumber('VNR', out.date, 'productions', 'number'), createdBy: PP.Auth.user().id, createdByName: PP.Auth.user().name }));
           DB.update('productions', saved.id, { materialsCost: P.postVeneer(saved) });
-          PP.go('production/veneer.html?view=' + saved.id, saved.number + ' saved. ' + sqft(sum(saved.outputs)) + ' of veneer added to stock.');
+          PP.go('production/veneer.html?view=' + saved.id, saved.number + ' saved. ' + PP.fmt.num(c.sqft, 3) + ' sq ft of veneer added to stock.');
           return false;
         }
       });
@@ -843,11 +900,26 @@
       var $p = $('#pp-page');
       if (!x || x.kind !== 'veneer') { $p.html(notFound('Production', 'veneer.html')); return; }
       $p.html(header(x));
-      var made = sum(x.outputs);
-      $p.append('<div class="row g-3"><div class="col-lg-8">' + movementTable(x) + bomVsActual((x.consumption || []).concat(x.byproducts || []), 'BOM vs actual (logs and by-products)') + '</div>' +
+      var made = sum(x.outputs), f3 = function (n) { return PP.fmt.num(n, 3); };
+      var secHtml = (x.sections || []).map(function (sec, k) {
+        var wood = (DB.get('subcategories', sec.woodSubId) || {}).name || '', th = (DB.get('thicknesses', sec.thicknessId) || {}).name || '', b = DB.get('veneerBoms', sec.veneerBomId);
+        var lk = b ? P.vbomLogKey(b) : null, rate = lk ? S.avgCost(lk) : 0, t = (sec.logKg || 0) / 1000;
+        return '<div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-layers"></i></span><h2>Section ' + (k + 1) + ' — ' + PP.veneerWidthName(sec.lengthIn) + ' · ' + PP.esc(th) + ' · ' + PP.esc(wood) + '</h2></div>' +
+          '<div class="pp-table-wrap"><table class="table pp-table table-cards mb-0"><thead><tr><th>Width</th><th>Unit</th><th class="text-end">Count</th><th class="text-end">Sheets</th><th class="text-end">Sq ft</th></tr></thead><tbody>' +
+          (sec.rows || []).map(function (r) {
+            var u = r.unit === 'nos' ? 'nos' : ((DB.get('bundleSizes', r.unit) || {}).name || 'bundle');
+            return '<tr><td class="td-primary pp-num">' + PP.veneerWidthName(r.widthIn) + '</td><td data-label="Unit"><span class="text-primary">' + PP.esc(u) + '</span></td><td class="text-end pp-num" data-label="Count">' + r.count + '</td>' +
+              '<td class="text-end pp-num text-muted" data-label="Sheets">' + r.sheets + '</td><td class="text-end pp-num fw-semibold" data-label="Sq ft">' + f3(r.sqft) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' +
+          '<div class="card-body border-top pp-vsum"><dl class="pp-dl pp-vsum-dl mb-0"><dt>Total sq ft</dt><dd class="pp-num fw-bold fs-5">' + f3(sec.sqft) + '</dd>' +
+          '<dt>Log tons (BOM)</dt><dd class="pp-num">' + PP.fmt.num(t, 3) + '</dd><dt>Price / ton</dt><dd class="pp-num">' + PP.fmt.money(rate * 1000) + '</dd>' +
+          '<dt class="text-success">Sq ft / ton</dt><dd class="pp-num text-success fw-semibold">' + PP.fmt.num(sec.sqftPerTon || 0, 2) + '</dd>' +
+          '<dt class="text-success">Price / sq ft</dt><dd class="pp-num text-success fw-semibold">' + (sec.sqft ? money4(sec.logKg * rate / sec.sqft) : '—') + '</dd></dl></div></div>';
+      }).join('');
+      $p.append('<div class="row g-3"><div class="col-lg-8">' + secHtml + movementTable(x) + '</div>' +
         '<div class="col-lg-4"><div class="card pp-card"><div class="card-body"><dl class="pp-dl">' +
-        '<dt>Logs used</dt><dd class="pp-num">' + PP.fmt.kg(sum(x.consumption)) + '</dd><dt>Veneer made</dt><dd class="pp-num fw-bold">' + sqft(made) + '</dd>' +
-        ((x.byproducts || []).filter(function (b) { return b.qty; }).map(function (b) { return '<dt>' + PP.esc(S.labelOf(b.key).replace(/^[^·]+· /, '')) + '</dt><dd class="pp-num">' + qtyText(b.qty, S.parseKey(b.key).categoryId) + '</dd>'; }).join('')) +
+        '<dt>Veneer made</dt><dd class="pp-num fw-bold">' + f3(made) + ' sq ft</dd><dt>Logs used (BOM)</dt><dd class="pp-num">' + PP.fmt.kg(sum(x.consumption)) + '</dd>' +
+        ((x.byproducts || []).filter(function (b) { return b.qty; }).map(function (b) { return '<dt>' + PP.esc(S.labelOf(b.key)) + '</dt><dd class="pp-num">' + qtyText(b.qty, S.parseKey(b.key).categoryId) + '</dd>'; }).join('')) +
         '<dt>Log cost</dt><dd class="pp-num">' + PP.fmt.money(x.materialsCost) + '</dd><dt>Labour + other</dt><dd class="pp-num">' + PP.fmt.money(x.otherCost) + '</dd>' +
         '<dt class="fw-bold text-body">Cost per sq ft</dt><dd class="pp-num fw-bold">' + money4(made ? cost(x) / made : 0) + '</dd>' + recordedBy(x) + '</dl></div></div></div></div>');
       bindDelete(x);
@@ -1198,6 +1270,238 @@
         PP.confirmInline($(this), { text: 'Delete this dryer entry?', onConfirm: function () {
           PP.Images.remove('dryer:' + d.id).catch(function () {});
           DB.remove('dryerLogs', d.id); PP.go('production/dryer.html', 'Dryer entry deleted.');
+        } });
+      });
+    }
+  };
+
+  /* ===================================================================
+     YARD STOCK CHECK — logs lie in one mixed pile per wood type, so they
+     cannot be counted log by log. Each period the supervisor estimates
+     what is left in tonnes. The system compares it with the stock the BOM says should be
+     left, and the owner decides whether the BOM ratio changes.
+     =================================================================== */
+  var Y = PP.Yard;
+  function woodTypes() {
+    return DB.where('subcategories', function (x) { return x.categoryId === 'cat_wood' && x.status !== 'Inactive'; })
+      .sort(function (a, b) { return Y.bomsFor(S.key('cat_wood', b.id)).length - Y.bomsFor(S.key('cat_wood', a.id)).length || String(a.name).localeCompare(b.name); });
+  }
+  function woodName(key) { return (DB.get('subcategories', S.parseKey(key).subcategoryId) || {}).name || S.labelOf(key); }
+  function tSigned(kg) { return (kg > 0 ? '+' : kg < 0 ? '−' : '') + Y.tons(Math.abs(kg)); }
+  function moneySigned(v) { return (v > 0 ? '' : v < 0 ? '−' : '') + PP.fmt.money(Math.abs(v)); }
+  function varianceText(kg, val) {
+    if (Math.abs(kg) < 0.5) return '<span class="text-success">Matches the BOM</span>';
+    return '<span class="' + (kg > 0 ? 'text-danger' : 'text-success') + ' fw-semibold">' + Y.tons(Math.abs(kg)) + ' ' + (kg > 0 ? 'short' : 'extra') + '</span>' +
+      ' <span class="small text-muted">' + PP.fmt.money(Math.abs(val)) + '</span>';
+  }
+  function ratio(sqftVal, kg) { return kg > 0 ? PP.fmt.num(sqftVal / (kg / 1000), 0) + ' sq ft/t' : '—'; }
+  /** One row of the BOM vs calculated table. worseIfHigher: a higher calculated figure means more logs used. */
+  function cmpRow(label, bom, calc, fmt, worseIfHigher) {
+    var ok = bom !== null && calc !== null && isFinite(bom) && isFinite(calc), d = ok ? calc - bom : 0, pct = ok && bom ? d / bom * 100 : null;
+    var bad = worseIfHigher ? d > 0 : d < 0, tiny = !ok || Math.abs(pct || 0) < 0.5;
+    return '<tr><td class="td-primary">' + label + '</td><td class="text-end pp-num" data-label="By the BOM">' + (bom === null || !isFinite(bom) ? '—' : fmt(bom)) + '</td>' +
+      '<td class="text-end pp-num fw-semibold" data-label="Calculated">' + (calc === null || !isFinite(calc) ? '—' : fmt(calc)) + '</td>' +
+      '<td class="text-end pp-num" data-label="Difference">' + (!ok ? '—' : tiny ? '<span class="text-success">Same</span>' :
+        '<span class="' + (bad ? 'text-danger' : 'text-success') + '">' + (d > 0 ? '+' : '−') + fmt(Math.abs(d)) + ' <span class="small">(' + (d > 0 ? '+' : '−') + PP.fmt.num(Math.abs(pct), 1) + '%)</span></span>') + '</td></tr>';
+  }
+  function yardStatus(c) { return c.status === 'Closed' ? '<span class="badge text-bg-success pp-badge">' + 'Closed' + '</span>' : '<span class="badge text-bg-warning pp-badge">Waiting for owner</span>'; }
+
+  PP.pages.yardCheck = {
+    init: function () {
+      var a = PP.qs('action');
+      if (a === 'new') this.form(null);
+      else if (a === 'edit') this.form(DB.get('yardChecks', PP.qs('id')), true);
+      else if (PP.qs('id')) this.view(DB.get('yardChecks', PP.qs('id')));
+      else this.list();
+    },
+    list: function () {
+      var can = PP.Auth.can('production.manage'), $p = $('#pp-page');
+      $p.html(PP.pageHeader({ title: 'Yard Stock Check', crumbs: [{ label: 'Production' }, { label: 'Yard Stock Check' }],
+        subtitle: 'Logs lie in one pile per wood type, so the yard stock below is an estimate: received minus what the veneer BOM says was used. Check the yard each period; the owner then updates the BOM from the check.',
+        actions: can ? '<a class="btn btn-primary" href="?action=new"><i class="bi bi-plus-lg"></i> New yard check</a>' : '' }));
+      var cards = woodTypes().map(function (w) {
+        var key = S.key('cat_wood', w.id), bal = S.balance(key), last = Y.lastClosed(key), boms = Y.bomsFor(key);
+        var pending = Y.all(key).filter(function (c) { return c.status !== 'Closed'; })[0];
+        var days = last ? Math.round((new Date(PP.today()) - new Date(last.date)) / 864e5) : null;
+        return '<div class="col-md-6 col-xl-4"><div class="card pp-card h-100 pp-yard-card"><div class="card-body">' +
+          '<div class="d-flex justify-content-between align-items-start gap-2"><div><div class="text-muted small">' + PP.esc(w.name) + ' logs · estimate</div>' +
+          '<div class="fs-3 fw-bold pp-num">' + Y.tons(bal) + '</div></div>' +
+          (can && !pending ? '<a class="btn btn-sm btn-light border" href="?action=new&wood=' + w.id + '"><i class="bi bi-rulers"></i> Check</a>' : '') + '</div>' +
+          '<div class="small mt-2">' + (last ? 'Last checked ' + PP.fmt.date(last.date) + ' (' + days + ' day' + (days === 1 ? '' : 's') + ' ago) · ' + varianceText(Number(last.varianceKg), Number(last.varianceValue)) : '<span class="text-muted">Not checked yet</span>') + '</div>' +
+          (pending ? '<div class="small mt-1"><a href="?id=' + pending.id + '">' + PP.esc(pending.number) + '</a> is waiting for the owner</div>' : '') +
+          '<div class="small text-muted mt-1">' + (boms.length ? boms.length + ' veneer BOM' + (boms.length === 1 ? '' : 's') + ' use these logs' : 'No veneer BOM uses these logs') + '</div>' +
+          '</div></div></div>';
+      }).join('');
+      $p.append('<div class="row g-3 mb-3">' + (cards || '<div class="col-12"><div class="alert alert-light border">Add wood subcategories (Masters → Categories) to track logs.</div></div>') + '</div>');
+      $p.append('<div class="card pp-card"><div class="card-header"><div class="pp-toolbar w-100">' +
+        '<div><label class="form-label" for="wood">Wood type</label><select class="form-select" id="wood"><option value="">All</option>' + woodTypes().map(function (w) { return '<option value="' + S.key('cat_wood', w.id) + '">' + PP.esc(w.name) + '</option>'; }).join('') + '</select></div>' +
+        '<div><label class="form-label" for="st">Status</label><select class="form-select" id="st"><option value="">All</option><option>Waiting for owner</option><option>Closed</option></select></div>' +
+        '</div></div><div id="tbl"></div></div>');
+      var t = new PP.Table($('#tbl'), { pageSize: 15, empty: { icon: 'rulers', title: 'No yard checks yet', text: can ? 'Record the first yard check at the end of a period.' : 'Nothing recorded.' }, columns: [
+        { label: 'Check', primary: true, render: function (c) { return '<a class="fw-semibold" href="?id=' + c.id + '">' + PP.esc(c.number) + '</a><div class="small text-muted">' + PP.fmt.date(c.date) + '</div>'; } },
+        { label: 'Wood', render: function (c) { return PP.esc(woodName(c.key)); } },
+        { label: 'Estimated left', cls: 'text-end pp-num', render: function (c) { return Y.tons(c.estimatedKg); } },
+        { label: 'Difference', render: function (c) { var r = c.status === 'Closed' ? { variance: c.varianceKg, varianceValue: c.varianceValue } : Y.compute(c); return varianceText(Number(r.variance), Number(r.varianceValue)); } },
+        { label: 'Status', render: yardStatus },
+        { label: 'Decision', render: function (c) { return c.decision ? PP.esc({ applied: 'BOM updated (suggested)', kept: 'Kept BOM', edited: 'BOM updated (own ratio)' }[c.decision]) : '—'; } },
+        { label: '', actions: true, render: function (c) { return '<a class="btn btn-sm btn-light border" href="?id=' + c.id + '">' + (c.status === 'Closed' ? 'View' : 'Review') + '</a>'; } }
+      ] });
+      function apply() {
+        var w = $('#wood').val(), st = $('#st').val();
+        t.setRows(Y.all(w || null).filter(function (c) { return !st || (st === 'Closed') === (c.status === 'Closed'); }).reverse());
+      }
+      $p.on('change', '.pp-toolbar select', apply);
+      apply();
+    },
+    form: function (rec, editing) {
+      var $p = $('#pp-page');
+      if (!PP.Auth.can('production.manage')) { $p.html(PP.accessDeniedHtml()); return; }
+      if (editing && (!rec || rec.status === 'Closed')) { $p.html(notFound('Open yard check', 'yard.html')); return; }
+      var woods = woodTypes();
+      var pre = rec ? S.parseKey(rec.key).subcategoryId : (PP.qs('wood') || (woods[0] || {}).id);
+      var c = rec || { date: PP.today(), method: 'tons' };
+      var title = rec ? 'Edit ' + rec.number : 'New Yard Check';
+      $p.html(PP.pageHeader({ title: title, crumbs: [{ label: 'Production' }, { label: 'Yard Stock Check', href: 'production/yard.html' }, { label: title }],
+        subtitle: 'At the end of the period, look at the pile and estimate the tonnes left.' }));
+      $p.append('<form id="yForm" class="pp-form-narrow" novalidate><div class="card pp-card"><div class="card-body"><div class="row g-3">' +
+        PP.field({ name: 'woodId', label: 'Wood type', type: 'select', required: true, col: 'col-md-6', options: woods.map(function (w) { return { value: w.id, label: w.name }; }), attrs: rec ? ' disabled' : '' }, pre) +
+        PP.field({ name: 'date', label: 'Period end date', type: 'date', required: true, col: 'col-md-6' }, c.date) +
+        '<div class="col-12" id="since"></div>' +
+        PP.field({ name: 'tons', label: 'Estimated logs left (tonnes)', type: 'number', required: true, col: 'col-md-6', min: 0, step: '0.01', placeholder: 'e.g. 12.5', attrs: ' inputmode="decimal"', help: 'Look at the pile and estimate the weight of logs left' }, rec ? PP.round2(rec.estimatedKg / 1000) : '') +
+        PP.field({ name: 'remarks', label: 'Remarks (optional)', type: 'textarea', col: 'col-12', placeholder: 'e.g. Front row very wet after rain' }, c.remarks) +
+        '</div></div></div>' +
+        '<div class="pp-form-actions"><a class="btn btn-light" href="' + (rec ? '?id=' + rec.id : '?') + '">Cancel</a><button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> Save for owner review</button></div></form>');
+      var $f = $('#yForm');
+      function key() { return S.key('cat_wood', $('#f_woodId').val()); }
+      function lastOf() { return Y.lastClosed(key()); }
+      function estKg() { var v = $('#f_tons').val(); return v === '' ? NaN : PP.round2(Number(v) * 1000); }
+      function maxKg() { var r = Y.compute({ key: key(), date: $('#f_date').val() || PP.today(), estimatedKg: 0, id: rec ? rec.id : null }); return PP.round2(r.opening + r.received - r.otherOut); }
+      function capMsg() { var est = estKg(), mx = maxKg(); return !isNaN(est) && est > mx + 0.5 ? 'More than came into the yard since the last check (' + Y.tons(Math.max(0, mx)) + '). Check the estimate.' : true; }
+      function sync() {
+        var last = lastOf(), k = key();
+        $('#since').html('<div class="pp-calc-note">' + (last ? 'Period starts after the last check on <b>' + PP.fmt.date(last.date) + '</b> (' + Y.tons(last.estimatedKg) + ' left then).' : 'First check for this wood type: the period starts from the beginning of the stock records.') +
+          ' The system says <b>' + Y.tons(S.balance(k, Y.addDays($('#f_date').val() || PP.today(), 1))) + '</b> should be left on this date.</div>');
+      }
+      $f.on('change', '#f_woodId, #f_date', function () { sync();
+        // re-check at once so a cleared error does not shift the layout under the next click
+        if (this.id === 'f_woodId' && $(this).hasClass('is-invalid')) $f.validate().element('#f_woodId'); });
+      sync();
+      $f.validate({
+        rules: {
+          woodId: { required: true, custom: { fn: function () {
+            var open = Y.all(key()).filter(function (x) { return x.status !== 'Closed' && (!rec || x.id !== rec.id); })[0];
+            return open ? open.number + ' for this wood type is still waiting for the owner. Close it first.' : true; } } },
+          date: { required: true, custom: { fn: function (v) {
+            if (v > PP.today()) return 'Date cannot be in the future.';
+            var last = lastOf(); return last && v <= last.date ? 'Must be after the last check (' + PP.fmt.date(last.date) + ').' : true; } } },
+          tons: { required: true, number: true, nonNegative: true, custom: { fn: capMsg } },
+          remarks: {}
+        },
+        submitHandler: function () {
+          if (!PP.Auth.check('production.manage', 'record yard checks')) return false;
+          var out = { key: key(), date: $('#f_date').val(), estimatedKg: PP.round2(estKg()),
+            remarks: $('#f_remarks').val(), status: 'Pending' };
+          var u = PP.Auth.user();
+          var saved = rec ? DB.update('yardChecks', rec.id, out) : DB.insert('yardChecks', $.extend(out, { number: PP.nextNumber('YRD', out.date, 'yardChecks', 'number'), createdBy: u.id, createdByName: u.name }));
+          PP.go('production/yard.html?id=' + saved.id, 'Yard check ' + saved.number + ' saved. The owner can now update the BOM from it.');
+          return false;
+        }
+      });
+    },
+    view: function (c) {
+      var $p = $('#pp-page');
+      if (!c) { $p.html(notFound('Yard check', 'yard.html')); return; }
+      var closed = c.status === 'Closed', r = Y.compute(c);
+      if (closed) $.extend(r, { opening: c.openingKg, received: c.receivedKg, otherOut: c.otherOutKg, bomCons: c.bomConsKg, system: c.systemKg, actual: c.actualKg,
+        variance: c.varianceKg, varianceValue: c.varianceValue, veneer: c.veneerSqft, gapPct: c.gapPct, from: c.periodFrom, warn: c.gapPct !== null && Math.abs(c.gapPct) > Y.WARN_PCT });
+      var canEdit = !closed && PP.Auth.can('production.manage'), canCal = !closed && PP.Auth.can('production.calibrate');
+      $p.html(PP.pageHeader({ title: c.number + ' · ' + woodName(c.key), subtitle: 'Yard check · ' + PP.fmt.date(c.date) + ' · ' + yardStatus(c),
+        crumbs: [{ label: 'Production' }, { label: 'Yard Stock Check', href: 'production/yard.html' }, { label: c.number }],
+        actions: canEdit ? '<a class="btn btn-light" href="?action=edit&id=' + c.id + '"><i class="bi bi-pencil"></i> Edit</a><button class="btn btn-outline-danger" id="delBtn" type="button"><i class="bi bi-trash"></i> Delete</button>' : '' }));
+      var line = function (k, v, cls) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + k + '</td><td class="text-end pp-num">' + v + '</td></tr>'; };
+      $p.append('<div class="row g-3"><div class="col-lg-7"><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-calculator"></i></span><h2>The period</h2>' +
+        '<span class="ms-auto small text-muted">' + (r.from ? PP.fmt.date(Y.addDays(r.from, 1)) : 'Start') + ' to ' + PP.fmt.date(c.date) + (r.days !== null && r.days !== undefined ? ' · ' + r.days + ' days' : '') + '</span></div>' +
+        '<table class="table pp-table mb-0 pp-yard-calc"><tbody>' +
+        line(r.from ? 'Left at the last check' : 'Stock at the start', Y.tons(r.opening)) + line('+ Logs received', Y.tons(r.received)) +
+        (r.otherOut ? line('− Other logs out (sales, adjustments)', Y.tons(r.otherOut)) : '') +
+        line('− Used for ' + sqft(r.veneer) + ' veneer, by the BOM', Y.tons(r.bomCons)) +
+        line('<b>Should be left, by the BOM</b>', '<b>' + Y.tons(r.system) + '</b>', 'table-light') +
+        line('<b>Estimated left in the yard</b>', '<b>' + Y.tons(r.estimated) + '</b>') +
+        line('<b>Difference</b>', varianceText(r.variance, r.varianceValue), 'table-light') +
+        '</tbody></table></div>' +
+        '<div class="card pp-card mt-3"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-arrow-left-right"></i></span><h2>BOM vs calculated</h2>' +
+        '<span class="ms-auto small text-muted">for ' + sqft(r.veneer) + ' veneer made in this period</span></div>' +
+        '<div class="pp-table-wrap"><table class="table pp-table table-cards mb-0 pp-bom-vs"><thead><tr><th></th><th class="text-end">By the BOM</th><th class="text-end">Calculated from the yard</th><th class="text-end">Difference</th></tr></thead><tbody>' +
+        cmpRow('Logs used', r.bomCons, r.actual, function (v) { return Y.tons(v); }, true) +
+        cmpRow('Veneer per ton of logs', r.bomCons > 0 ? r.veneer / (r.bomCons / 1000) : null, r.actual > 0 ? r.veneer / (r.actual / 1000) : null, function (v) { return PP.fmt.num(v, 0) + ' sq ft'; }, false) +
+        cmpRow('Logs for 1,000 sq ft veneer', r.veneer > 0 ? r.bomCons / r.veneer * 1000 : null, r.veneer > 0 ? r.actual / r.veneer * 1000 : null, function (v) { return PP.fmt.num(v, 0) + ' kg'; }, true) +
+        cmpRow('Log cost', r.bomCons * r.rate, r.actual * r.rate, function (v) { return PP.fmt.money(v); }, true) +
+        '</tbody></table></div>' +
+        '<div class="card-body border-top small text-muted">Calculated from the yard = left at the last check + received − other out − estimated left. ' +
+        (r.veneer > 0 ? '' : 'No veneer was made from these logs in this period, so only the stock difference applies.') + '</div>' +
+        '<div class="card-body pt-0">' +
+        (r.warn ? '<div class="alert alert-warning mt-3 mb-0 small"><i class="bi bi-exclamation-triangle"></i> Actual use is ' + PP.fmt.num(Math.abs(r.gapPct), 1) + '% ' + (r.gapPct > 0 ? 'more' : 'less') + ' than the BOM (over ' + Y.WARN_PCT + '%). Check the estimate and whether logs went elsewhere before changing the BOM.</div>' : '') +
+        (r.rate ? '<div class="small text-muted mt-2">Value at the average log rate of ' + PP.fmt.money(r.rate) + '/kg.</div>' : '') +
+        '</div></div></div>' +
+        '<div class="col-lg-5"><div class="card pp-card"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-person-check"></i></span><h2>Check details</h2></div>' +
+        '<div class="card-body small"><dl class="pp-dl mb-0"><dt>Checked by</dt><dd>' + PP.esc(c.createdByName || '') + '<br><span class="text-muted">' + PP.fmt.dateTime(c.createdAt) + '</span></dd>' +
+        '<dt>Remarks</dt><dd>' + (PP.esc(c.remarks) || '—') + '</dd>' + (closed ? '<dt>Closed by</dt><dd>' + PP.esc(c.closedBy || '') + '<br><span class="text-muted">' + PP.fmt.dateTime(c.closedAt) + '</span></dd>' : '') + '</dl></div></div></div></div>');
+
+      // ---- BOM calibration ----
+      var bomCard = '<div class="card pp-card mt-3"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-sliders"></i></span><h2>Veneer BOM for ' + PP.esc(woodName(c.key)) + ' logs</h2></div>';
+      if (closed) {
+        var adj = c.adjustmentId ? DB.get('stockAdjustments', c.adjustmentId) : null;
+        var canUndo = PP.Auth.can('production.calibrate') && Y.canUndo(c);
+        bomCard += '<div class="card-body"><p class="mb-2"><b>' + ({ applied: 'The owner updated the BOM to the suggested ratio.', kept: 'The owner kept the BOM as it was.', edited: 'The owner updated the BOM with their own ratio.' }[c.decision] || '') + '</b></p>' +
+          ((c.changes || []).length ? '<ul class="mb-2">' + c.changes.map(function (x) { return '<li><a href="veneer-bom.html?id=' + x.bomId + '">' + PP.esc(x.name) + '</a>: ' + PP.fmt.num(x.from) + ' → <b>' + PP.fmt.num(x.to) + ' sq ft/t</b> from ' + PP.fmt.date(x.effective) + '</li>'; }).join('') + '</ul>' : '') +
+          '<p class="small text-muted mb-0">' + (adj ? 'Yard stock corrected by adjustment <a href="../inventory/stock-movement.html?item=' + encodeURIComponent(c.key) + '">' + PP.esc(adj.number) + '</a> (' + adj.direction.toLowerCase() + ' ' + Y.tons(adj.qty) + ').' : 'No stock correction was needed.') +
+          ' Production before this check keeps the ratio it was recorded with.</p>' +
+          (canUndo ? '<div class="mt-3"><button class="btn btn-outline-danger btn-sm" id="undoBtn" type="button"><i class="bi bi-arrow-counterclockwise"></i> Undo</button> <span class="small text-muted ms-1">Removes the stock correction and the new BOM ratio; the check goes back to waiting.</span></div>' : '') +
+          '</div></div>';
+        $p.append(bomCard);
+        $('#undoBtn').on('click', function () {
+          if (!PP.Auth.check('production.calibrate', 'undo yard checks')) return;
+          PP.confirmInline($(this), { text: 'Undo the stock correction and BOM change of ' + c.number + '?', onConfirm: function () {
+            Y.undo(c); PP.go('production/yard.html?id=' + c.id, c.number + ' undone. It is waiting for the owner again.');
+          } });
+        });
+        return;
+      }
+      if (!r.boms.length) { $p.append(bomCard + '<div class="card-body small text-muted">No active veneer BOM uses these logs, so there is no ratio to adjust. Closing still corrects the yard stock.</div>' + (canCal ? '<div class="card-body border-top"><button class="btn btn-primary" id="keepBtn" type="button"><i class="bi bi-check2"></i> Close and correct stock</button></div>' : '') + '</div>'); }
+      else {
+        bomCard += '<div class="card-body pb-0 small">' + (r.factor ? 'Suggestion uses the last ' + r.periods + ' period' + (r.periods === 1 ? '' : 's') + ': logs the BOM expected ÷ logs actually used = <b>' + PP.fmt.num(r.factor, 3) + '</b>.' : 'Not enough data for a suggestion (no veneer produced or no logs used).') + '</div>' +
+          '<div class="pp-table-wrap"><table class="table pp-table table-cards mb-0"><thead><tr><th>Veneer</th><th class="text-end">Current sq ft/t</th><th class="text-end">Suggested</th><th class="text-end" style="width:170px">New ratio</th></tr></thead><tbody>' +
+          r.boms.map(function (b) {
+            return '<tr><td class="td-primary"><a href="veneer-bom.html?id=' + b.id + '">' + PP.esc(b.name) + '</a></td><td class="text-end pp-num" data-label="Current">' + PP.fmt.num(b.current) + '</td>' +
+              '<td class="text-end pp-num fw-semibold" data-label="Suggested">' + PP.fmt.num(b.suggested) + '</td>' +
+              '<td data-label="New ratio">' + (canCal ? '<input class="form-control form-control-sm text-end js-new" type="number" min="1" step="1" inputmode="numeric" data-id="' + b.id + '" aria-label="New sq ft per ton for ' + PP.esc(b.name) + '" value="' + b.suggested + '">' : '—') + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+        if (canCal) bomCard += '<div class="card-body border-top"><div class="small text-muted mb-2">Closing corrects the yard stock to the estimate (' + tSigned(-r.variance) + ', ' + moneySigned(-r.varianceValue) + '). A new ratio applies from ' + PP.fmt.date(Y.addDays(c.date, 1)) + '; earlier production is not recalculated.</div>' +
+          '<div class="d-flex flex-wrap gap-2"><button class="btn btn-primary" id="updateBtn" type="button"><i class="bi bi-arrow-repeat"></i> Update BOM</button>' +
+          '<button class="btn btn-light border" id="keepBtn" type="button"><i class="bi bi-lock"></i> Keep BOM as is</button></div>' +
+          '<div class="small text-muted mt-2">Update BOM uses the figures in the New ratio column (the suggestion, unless you change it).</div>' +
+          '<div class="invalid-feedback d-block" id="calErr"></div></div>';
+        else bomCard += '<div class="card-body border-top small text-muted"><i class="bi bi-hourglass-split"></i> Waiting for the owner' + '' + '. Only someone allowed to approve yard checks can close it and change BOM ratios.</div>';
+        $p.append(bomCard + '</div>');
+      }
+      function finish(decision) {
+        if (!PP.Auth.check('production.calibrate', 'close yard checks')) return;
+        var vals = {}, bad = false;
+        $('.js-new').each(function () { var v = Number(this.value); if (!(v > 0) || v % 1) bad = true; vals[$(this).data('id')] = v; });
+        if (decision !== 'kept' && bad) { $('#calErr').text('Enter a whole number above zero for every new ratio.'); return; }
+        var saved = Y.close(c, decision, vals, PP.Auth.user());
+        PP.go('production/yard.html?id=' + saved.id, c.number + ' closed.' + ((saved.changes || []).length ? ' BOM updated from ' + PP.fmt.date(Y.addDays(c.date, 1)) + '.' : ''));
+      }
+      $('#updateBtn').on('click', function () {
+        var same = true;
+        $('.js-new').each(function () { var id = $(this).data('id'); if (Number(this.value) !== (r.boms.filter(function (b) { return b.id === id; })[0] || {}).suggested) same = false; });
+        finish(same && r.factor ? 'applied' : 'edited');
+      });
+      $('#keepBtn').on('click', function () { finish('kept'); });
+      $('#delBtn').on('click', function () {
+        if (!PP.Auth.check('production.manage', 'delete yard checks')) return;
+        PP.confirmInline($(this), { text: 'Delete this yard check?', onConfirm: function () {
+          DB.remove('yardChecks', c.id); PP.go('production/yard.html', 'Yard check deleted.');
         } });
       });
     }

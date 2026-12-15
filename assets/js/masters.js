@@ -349,6 +349,58 @@
       }
     },
 
+    veneerWidths: {
+      title: 'Veneer Width Master', singular: 'Veneer width', coll: 'veneerWidths', page: 'veneer-widths', lower: 'veneer width', icon: 'arrows', perm: 'masters.manage',
+      subtitle: 'Sheet widths in inches. Every active width is filled in as a row on the veneer production form, widest first.',
+      fields: [
+        { name: 'inches', label: 'Width (inches)', type: 'number', min: 0, step: '0.5', required: true, col: 'col-sm-6', placeholder: 'e.g. 24' },
+        STATUS
+      ],
+      rules: function () {
+        return { inches: { required: true, number: true, positive: true, max: 120,
+          unique: { coll: 'veneerWidths', field: 'inches', exceptId: currentId, normalise: function (v) { return String(Number(v)); }, message: 'This width already exists.' } } };
+      },
+      search: function (r) { return [r.inches]; },
+      sortKey: function (r) { return -r.inches; },
+      columns: function () {
+        return [
+          { label: 'Width', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.veneerWidthName(r.inches) + '</a>' + (r.system ? ' <span class="badge text-bg-light pp-badge">Default</span>' : ''); } },
+          { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
+        ];
+      },
+      toRecord: function (d) { return { inches: PP.round2(d.inches), status: d.status }; },
+      inUse: function () { return 0; },
+      viewRows: function (r) { return [['Width', PP.veneerWidthName(r.inches)], ['Centimetres (approx.)', PP.fmt.num(r.inches * 2.54, 1) + ' cm'], ['Status', PP.statusBadge(r.status)]]; }
+    },
+
+    bundleSizes: {
+      title: 'Veneer Bundle Master', singular: 'Bundle size', coll: 'bundleSizes', page: 'bundle-sizes', lower: 'bundle size', icon: 'stack', perm: 'masters.manage',
+      subtitle: 'How many veneer sheets make a bundle. Veneer can be counted in sheets (nos) or in any of these bundles.',
+      fields: [
+        { name: 'sheets', label: 'Sheets per bundle', type: 'number', min: 1, step: '1', required: true, col: 'col-sm-6', placeholder: 'e.g. 25' },
+        { name: 'name', label: 'Display name (optional)', col: 'col-sm-6', placeholder: 'Filled automatically, e.g. Bundle of 25' },
+        STATUS
+      ],
+      rules: function () {
+        return { sheets: { required: true, digits: true, min: 1, max: 1000,
+          unique: { coll: 'bundleSizes', field: 'sheets', exceptId: currentId, normalise: function (v) { return String(Number(v)); }, message: 'A bundle of this size already exists.' } },
+          name: { maxlength: 30 } };
+      },
+      search: function (r) { return [r.name, r.sheets]; },
+      sortKey: function (r) { return r.sheets; },
+      columns: function () {
+        return [
+          { label: 'Bundle', primary: true, render: function (r) { return '<a class="fw-semibold" href="?id=' + r.id + '">' + PP.esc(r.name) + '</a>' + (r.system ? ' <span class="badge text-bg-light pp-badge">Default</span>' : ''); } },
+          { label: 'Sheets', cls: 'text-end', render: function (r) { return '<span class="pp-num">' + r.sheets + '</span>'; } },
+          { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
+        ];
+      },
+      toForm: function (r) { return $.extend({}, r, { name: r.name === PP.bundleName(r.sheets) ? '' : r.name }); },
+      toRecord: function (d) { var n = Math.round(Number(d.sheets)); return { sheets: n, name: d.name || PP.bundleName(n), status: d.status }; },
+      inUse: function () { return 0; },
+      viewRows: function (r) { return [['Bundle', PP.esc(r.name)], ['Sheets per bundle', r.sheets], ['Status', PP.statusBadge(r.status)]]; }
+    },
+
     gstRates: {
       title: 'GST Rates Master', singular: 'GST Rate', coll: 'gstRates', page: 'gst-rates', lower: 'GST rate', icon: 'percent', perm: 'masters.manage',
       subtitle: 'Rates offered in every GST dropdown — purchase slips, weighbridge charges, income/expense entries and category defaults. Saved entries keep the rate they were saved with.',
