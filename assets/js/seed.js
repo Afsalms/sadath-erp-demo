@@ -38,12 +38,14 @@ window.PP = window.PP || {};
   /** Veneer / plywood subcategories and veneer thicknesses needed by production (added once for older data). */
   PP.ensureProductionMasters = function () {
     var DB = PP.DB;
-    if (DB.setting('productionMastersAdded', false)) return;
+    if (DB.setting('productionMastersAdded', false) && DB.get('subcategories', 'sub_core_short')) return;
     [[0.5, ''], [1.5, ''], [1.6, '']].forEach(function (t) {
       if (!DB.all('thicknesses').some(function (x) { return Number(x.mm) === t[0]; })) DB.insert('thicknesses', { id: 'thk_' + String(t[0]).replace('.', '_'), mm: t[0], name: PP.thicknessName(t[0]), status: 'Active', system: true });
     });
     if (DB.get('categories', 'cat_veneer') && !DB.where('subcategories', function (s) { return s.categoryId === 'cat_veneer'; }).length)
       PP.DEFAULT_VENEER_SUBS.forEach(function (v) { DB.insert('subcategories', PP.veneerSub(v)); });
+    if (DB.get('categories', 'cat_core') && !DB.get('subcategories', 'sub_core_short'))
+      DB.insert('subcategories', { id: 'sub_core_short', categoryId: 'cat_core', name: 'Short Core', status: 'Active', ownHsn: false, ownGst: false });
     if (DB.get('categories', 'cat_ply') && !DB.where('subcategories', function (s) { return s.categoryId === 'cat_ply'; }).length)
       [['mr', 'MR Grade'], ['bwr', 'BWR Grade']].forEach(function (s) { DB.insert('subcategories', { id: 'sub_ply_' + s[0], categoryId: 'cat_ply', name: s[1], status: 'Active', ownHsn: false, ownGst: false }); });
     DB.setSetting('productionMastersAdded', true);
@@ -109,8 +111,8 @@ window.PP = window.PP || {};
 
     /* ---- companies ---- */
     DB.saveAll('companies', [
-      { id: 'co_own', name: 'Periyar Plywoods Pvt. Ltd.', phone: '04842523456', address: 'KIDC Industrial Area, Okkal, Perumbavoor, Ernakulam – 683550', isOwn: true, code: 'PPL', gstin: '32AAACP1234F1Z5', status: 'Active' },
-      { id: 'co_pvb', name: 'Periyar Veneers & Boards LLP', phone: '04842654321', address: 'Vallam Industrial Estate, Perumbavoor, Ernakulam – 683543', isOwn: true, code: 'PVB', gstin: '32AAJFP5678K1Z2', status: 'Active' },
+      { id: 'co_own', name: 'Periyar Plywoods Pvt. Ltd.', phone: '04842523456', address: 'KIDC Industrial Area, Okkal, Perumbavoor, Ernakulam – 683550', isOwn: true, code: 'PPL', gstin: '32AAACP1234F1Z5', status: 'Active', modules: ['plywood', 'veneer', 'resin', 'weighbridge'] },
+      { id: 'co_pvb', name: 'Periyar Veneers & Boards LLP', phone: '04842654321', address: 'Vallam Industrial Estate, Perumbavoor, Ernakulam – 683543', isOwn: true, code: 'PVB', gstin: '32AAJFP5678K1Z2', status: 'Active', modules: ['plywood', 'veneer', 'weighbridge'] },
       { id: 'co_mal', name: 'Malabar Timber Traders', phone: '9847112233', address: 'Pattimattom Road, Perumbavoor, Ernakulam – 683542', isOwn: false, gstin: '32AAFFM5521C1ZK', status: 'Active' },
       { id: 'co_kal', name: 'Kalady Veneers & Co.', phone: '9447223344', address: 'MC Road, Kalady, Ernakulam – 683574', isOwn: false, gstin: '', status: 'Active' }
     ]);
@@ -118,7 +120,7 @@ window.PP = window.PP || {};
     /* ---- categories (system defaults) + subcategories ---- */
     // GST % used as the default on purchase slips (check rates with your accountant)
     var cats = [['cat_wood', 'Wood', 'WOOD', 18], ['cat_unsize', 'Unsize', 'UNSIZE', 18], ['cat_waste', 'Waste', 'WASTE', 5],
-      ['cat_core', 'Core', 'CORE', 18], ['cat_veneer', 'Veneer', 'VENEER', 18], ['cat_ply', 'Plywood', 'PLYWOOD', 18], ['cat_resin', 'Resin', 'RESIN', 18]];
+      ['cat_core', 'Core', 'CORE', 18], ['cat_veneer', 'Veneer', 'VENEER', 18], ['cat_ply', 'Plywood', 'PLYWOOD', 18], ['cat_resin', 'Resin', 'RESIN', 18], ['cat_chem', 'Chemicals', 'CHEMICAL', 18]];
     DB.saveAll('categories', cats.map(function (c, i) {
       return { id: c[0], name: c[1], code: c[2], gstRate: c[3], hsn: PP.DEFAULT_HSN[c[2]] || '', system: true, status: 'Active', sort: i + 1 };
     }));
@@ -130,6 +132,9 @@ window.PP = window.PP || {};
     });
     PP.DEFAULT_VENEER_SUBS.forEach(function (v) { subs.push(PP.veneerSub(v)); });
     [['mr', 'MR Grade'], ['bwr', 'BWR Grade']].forEach(function (s) { subs.push({ id: 'sub_ply_' + s[0], categoryId: 'cat_ply', name: s[1], status: 'Active', ownHsn: false, ownGst: false }); });
+    subs.push({ id: 'sub_chem_formalin', categoryId: 'cat_chem', name: 'Formalin', status: 'Active', ownHsn: false, ownGst: false });
+    subs.push({ id: 'sub_chem_powder', categoryId: 'cat_chem', name: 'Powder', status: 'Active', ownHsn: false, ownGst: false });
+    subs.push({ id: 'sub_core_short', categoryId: 'cat_core', name: 'Short Core', status: 'Active', ownHsn: false, ownGst: false });
     DB.saveAll('subcategories', subs);
     DB.setSetting('productionMastersAdded', true);
 
@@ -199,7 +204,7 @@ window.PP = window.PP || {};
       [2, 11, 'co_own', 'cat_wood', 'murik', 'pty1', 'veh10', 'un_citu', 22980, 9310, 150, 'Cash', 210, 6.9, 1300, 150, 'emp_wb1'],
       [1, 10, 'co_own', 'cat_unsize', 'rubber', 'pty5', 'veh1', 'un_intuc', 14120, 8890, 120, 'Party', 0, 4.8, 0, 0, 'emp_wb2'],
       [1, 15, 'co_mal', 'cat_ply', null, 'pty11', 'veh9', 'un_aituc', 6480, 3090, 100, 'Cash', 0, 0, 0, 0, 'emp_wb1'],
-      [0, 8, 'co_own', 'cat_wood', 'rubber', 'pty4', 'veh3', 'un_citu', 23640, 9820, 150, 'Cash', 200, 7.1, 1400, 200, 'emp_wb1'],
+      [0, 8, 'co_own', 'cat_wood', 'rubber', 'pty4', 'veh3', 'un_citu', 23640, 9820, 150, 'Party', 200, 7.1, 1400, 200, 'emp_wb1', 'Draft'],
       [0, 10, 'co_kal', 'cat_wood', 'panji', 'pty8', 'veh7', 'un_bms', 16820, 7010, 120, 'Cash', 0, 0, 0, 0, 'emp_wb2'],
       [0, 11, 'co_own', 'cat_waste', 'jungle', 'pty3', 'veh2', 'un_stu', 10930, 6190, 120, 'Cash', 0, 2.5, 0, 0, 'emp_wb1'],
       [0, 12, 'co_own', 'cat_unsize', 'panji', 'pty10', 'veh8', 'un_intuc', 13760, 8410, 120, 'Cash', 0, 4.6, 0, 0, 'emp_wb2']
@@ -225,7 +230,7 @@ window.PP = window.PP || {};
         deduction: scenario === 'WOOD' ? s[12] : 0, rate: scenario ? s[13] : 0,
         unionCharge: scenario === 'WOOD' ? s[14] : 0, teaCharge: scenario === 'WOOD' ? s[15] : 0,
         remarks: catCode === 'WOOD' && !scenario ? 'Weighment only – external company' : '',
-        status: 'Active', sample: true, images: { front: true, back: true, gross: true, tare: true }
+        status: s[17] || 'Active', sample: true, images: { front: true, back: s[17] !== 'Draft', gross: true, tare: true }
       };
       slip.netRate = PP.calcNetRate(scenario, slip);
       var pty = DB.get('parties', s[5]);
@@ -336,36 +341,75 @@ window.PP = window.PP || {};
       qty: 2500, rate: 68, unit: 'kg', reason: 'Opening stock', remarks: 'PF resin drums', createdAt: fyStart + 'T09:00:00.000Z', createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
     DB.insert('stockAdjustments', resinAdj);
     PP.Stock.postAdjustment(resinAdj);
+    [['sub_chem_formalin', 8000, 28, 'Formalin drums'], ['sub_chem_powder', 3000, 42, 'Urea powder bags']].forEach(function (o) {
+      var a = { id: PP.uid('adj'), number: PP.nextNumber('STK', fyStart, 'stockAdjustments', 'number'), date: fyStart, direction: 'In', categoryId: 'cat_chem', subcategoryId: o[0],
+        qty: o[1], rate: o[2], unit: 'kg', reason: 'Opening stock', remarks: o[3], createdAt: fyStart + 'T09:05:00.000Z', createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+      DB.insert('stockAdjustments', a); PP.Stock.postAdjustment(a);
+    });
+    function withExtra(b) { b.otherCost = PP.Production.extraPerUnit(b); return b; }
     DB.saveAll('boms', [
-      { id: 'bom_mr18', subcategoryId: 'sub_ply_mr', sizeId: 'size_8x4', thicknessId: 'thk_18', resinKg: 3.2, resinSubId: null, otherCost: 85, wastePct: 3, status: 'Active',
+      { id: 'bom_mr18', subcategoryId: 'sub_ply_mr', sizeId: 'size_8x4', thicknessId: 'thk_18', resinKg: 3.2, resinSubId: null, labour: 60, expenses: [{ name: 'Electricity', amount: 15 }, { name: 'Hot press fuel', amount: 10 }], wastePct: 3, status: 'Active',
         lines: [{ subcategoryId: 'sub_veneer_face', qty: 64 }, { subcategoryId: 'sub_veneer_core', qty: 352 }], remarks: 'MR glue, 13-ply build (2 face + 11 core layers of 32 sq ft)' },
-      { id: 'bom_bwr12', subcategoryId: 'sub_ply_bwr', sizeId: 'size_8x4', thicknessId: 'thk_12', resinKg: 2.6, resinSubId: null, otherCost: 70, wastePct: 3, status: 'Active',
+      { id: 'bom_bwr12', subcategoryId: 'sub_ply_bwr', sizeId: 'size_8x4', thicknessId: 'thk_12', resinKg: 2.6, resinSubId: null, labour: 50, expenses: [{ name: 'Electricity', amount: 12 }, { name: 'Hot press fuel', amount: 8 }], wastePct: 3, status: 'Active',
         lines: [{ subcategoryId: 'sub_veneer_face', qty: 64 }, { subcategoryId: 'sub_veneer_core', qty: 224 }], remarks: 'Phenol bonded (2 face + 7 core layers)' }
-    ].map(function (b) { b.name = PP.Production.bomName(b); return b; }));
+    ].map(function (b) { b.name = PP.Production.bomName(b); return withExtra(b); }));
     DB.saveAll('veneerBoms', [
-      { id: 'vbom_face', subcategoryId: 'sub_veneer_face', logCategoryId: 'cat_wood', logSubId: 'sub_wood_jungle', sqftPerTon: 9000, otherCost: 0.15, status: 'Active', remarks: 'Face veneer, rotary peeler 1' },
-      { id: 'vbom_core', subcategoryId: 'sub_veneer_core', logCategoryId: 'cat_wood', logSubId: 'sub_wood_rubber', sqftPerTon: 3000, otherCost: 0.12, status: 'Active', remarks: 'Core veneer, rotary peeler 2' }
-    ].map(function (v) { v.name = DB.get('subcategories', v.subcategoryId).name; return v; }));
+      { id: 'vbom_face', subcategoryId: 'sub_veneer_face', logCategoryId: 'cat_wood', logSubId: 'sub_wood_jungle', sqftPerTon: 9000, wasteKgPerTon: 300, wasteSubId: 'sub_waste_jungle', shortCoreSqftPerTon: 0,
+        labour: 0.10, expenses: [{ name: 'Electricity', amount: 0.03 }, { name: 'Peeler maintenance', amount: 0.02 }], status: 'Active', remarks: 'Face veneer, rotary peeler 1' },
+      { id: 'vbom_core', subcategoryId: 'sub_veneer_core', logCategoryId: 'cat_wood', logSubId: 'sub_wood_rubber', sqftPerTon: 3000, wasteKgPerTon: 250, wasteSubId: 'sub_waste_rubber', shortCoreSqftPerTon: 400,
+        labour: 0.08, expenses: [{ name: 'Electricity', amount: 0.03 }, { name: 'Dryer fuel', amount: 0.01 }], status: 'Active', remarks: 'Core veneer, rotary peeler 2' }
+    ].map(function (v) { v.name = DB.get('subcategories', v.subcategoryId).name; return withExtra(v); }));
+    DB.saveAll('resinBoms', [
+      withExtra({ id: 'rbom_uf', name: 'UF resin – 1,000 kg batch', resinSubId: null, outputKg: 980, lines: [{ key: 'cat_chem|sub_chem_formalin', qty: 620 }, { key: 'cat_chem|sub_chem_powder', qty: 380 }],
+        labour: 600, expenses: [{ name: 'Boiler steam', amount: 400 }, { name: 'Electricity', amount: 150 }], status: 'Active', remarks: 'Reactor 1, about 4 hours' })
+    ]);
     DB.saveAll('productions', []);
     var vdate = day(5);
-    var vouts = [['vbom_face', 22400], ['vbom_core', 38400]].map(function (o) {
+    var vouts = [['vbom_face', 22400], ['vbom_core', 40500]].map(function (o) {
       var vb = DB.get('veneerBoms', o[0]);
-      return { subcategoryId: vb.subcategoryId, qty: o[1], veneerBomId: vb.id, logKey: PP.Production.vbomLogKey(vb), needKg: PP.round2(o[1] * 1000 / vb.sqftPerTon), labour: PP.round2(o[1] * vb.otherCost) };
+      return { subcategoryId: vb.subcategoryId, qty: o[1], veneerBomId: vb.id, logKey: PP.Production.vbomLogKey(vb), needKg: PP.round2(o[1] * 1000 / vb.sqftPerTon), labour: PP.round2(o[1] * vb.otherCost), bom: vb };
+    });
+    var byp = [];
+    vouts.forEach(function (o) {
+      if (o.bom.wasteKgPerTon) byp.push({ key: PP.Production.wasteKey(o.bom), required: PP.round2(o.needKg / 1000 * o.bom.wasteKgPerTon), qty: PP.round2(o.needKg / 1000 * o.bom.wasteKgPerTon) });
+      if (o.bom.shortCoreSqftPerTon) byp.push({ key: PP.Production.shortCoreKey(), required: PP.round2(o.needKg / 1000 * o.bom.shortCoreSqftPerTon), qty: PP.round2(o.needKg / 1000 * o.bom.shortCoreSqftPerTon - 120) });
+      delete o.bom;
     });
     var vp = { id: PP.uid('prd'), kind: 'veneer', number: PP.nextNumber('VNR', vdate, 'productions', 'number'), date: vdate, remarks: 'Rotary peelers 1 & 2',
-      outputs: vouts, consumption: vouts.map(function (o) { return { key: o.logKey, required: o.needKg, qty: PP.round2(o.needKg + (o.veneerBomId === 'vbom_core' ? 150 : 0)) }; }),
+      outputs: vouts, consumption: vouts.map(function (o) { return { key: o.logKey, required: o.needKg, qty: PP.round2(o.needKg + (o.veneerBomId === 'vbom_core' ? 150 : 0)) }; }), byproducts: byp,
       otherCost: vouts.reduce(function (s, o) { return s + o.labour; }, 0), productName: 'Jungle-8feet-0.5mm, Rubber-8feet-1.6mm',
       createdAt: at(5, 18, 40), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
     DB.insert('productions', vp);
     DB.update('productions', vp.id, { materialsCost: PP.Production.postVeneer(vp) });
-    var pdate = day(2), pb = DB.get('boms', 'bom_mr18'), n = 80, w = 1.03;
-    var pp = { id: PP.uid('prd'), kind: 'plywood', number: PP.nextNumber('PRD', pdate, 'productions', 'number'), date: pdate, bomId: pb.id, productName: pb.name,
-      outputKey: PP.Production.bomOutputKey(pb), subcategoryId: pb.subcategoryId, sizeId: pb.sizeId, thicknessId: pb.thicknessId, boards: n,
-      consumption: pb.lines.map(function (l) { var r = PP.round2(l.qty * n * w); return { key: PP.Production.lineKey(l), perBoard: l.qty, required: r, qty: r }; })
-        .concat([{ key: PP.Stock.key('cat_resin', null), perBoard: 3.2, required: PP.round2(3.2 * n * w), qty: PP.round2(3.2 * n * w + 6) }]),
-      otherCost: 85 * n, remarks: 'Hot press 2', createdAt: at(2, 19, 10), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+    // resin: two batches cooked 3 days ago
+    var rb = DB.get('resinBoms', 'rbom_uf'), rdate = day(3);
+    var rp = { id: PP.uid('prd'), kind: 'resin', number: PP.nextNumber('RSN', rdate, 'productions', 'number'), date: rdate, remarks: 'Reactor 1, morning and afternoon cooks',
+      items: [{ bomId: rb.id, productName: rb.name, outputKey: PP.Production.resinOutputKey(rb), qty: 2, outQty: 1945, otherCost: PP.round2(rb.otherCost * 2),
+        consumption: rb.lines.map(function (l) { return { key: l.key, perUnit: l.qty, required: l.qty * 2, qty: l.qty * 2 + (l.key === 'cat_chem|sub_chem_formalin' ? 25 : 0) }; }) }],
+      createdAt: at(3, 17, 20), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
+    rp.productName = rb.name; rp.otherCost = rp.items[0].otherCost;
+    DB.insert('productions', rp);
+    DB.update('productions', rp.id, { items: rp.items, materialsCost: PP.Production.postItems(rp) });
+    // plywood: two products pressed in one entry 2 days ago
+    var pdate = day(2), w = 1.03;
+    var pItems = [['bom_mr18', 80, 6], ['bom_bwr12', 40, 0]].map(function (o) {
+      var b = DB.get('boms', o[0]), n = o[1];
+      var cons = b.lines.map(function (l) { var r = PP.round2(l.qty * n * w); return { key: PP.Production.lineKey(l), perUnit: l.qty, required: r, qty: r }; })
+        .concat([{ key: PP.Stock.key('cat_resin', null), perUnit: b.resinKg, required: PP.round2(b.resinKg * n * w), qty: PP.round2(b.resinKg * n * w + o[2]) }]);
+      return { bomId: b.id, productName: b.name, outputKey: PP.Production.bomOutputKey(b), qty: n, outQty: n, otherCost: PP.round2(b.otherCost * n), consumption: cons };
+    });
+    var pp = { id: PP.uid('prd'), kind: 'plywood', number: PP.nextNumber('PRD', pdate, 'productions', 'number'), date: pdate, items: pItems,
+      productName: pItems.map(function (i) { return i.productName; }).join(', '), boards: 120, otherCost: pItems.reduce(function (s, i) { return s + i.otherCost; }, 0),
+      remarks: 'Hot press 2', createdAt: at(2, 19, 10), createdBy: 'emp_admin', createdByName: 'Fathima Nazar' };
     DB.insert('productions', pp);
-    DB.update('productions', pp.id, { materialsCost: PP.Production.postPlywood(pp) });
+    DB.update('productions', pp.id, { items: pp.items, materialsCost: PP.Production.postItems(pp) });
+    // dryer log
+    DB.saveAll('dryerLogs', []);
+    [[3, 8, 'Dryer 1', 6, 7.5, 'Started after boiler warm-up'], [3, 14, 'Dryer 1', 6, 8.2, ''], [2, 9, 'Dryer 2', 5, 7.8, ''], [1, 10, 'Dryer 1', 7, 8.0, 'Extra hand for core veneer'], [0, 9, 'Dryer 1', 6, 7.6, '']].forEach(function (d) {
+      var dt = at(d[0], d[1], 5);
+      DB.insert('dryerLogs', { dateTime: day(d[0]) + 'T' + String(d[1]).padStart(2, '0') + ':05', dryer: d[2], employees: d[3], steam: d[4], remarks: d[5], hasPhoto: false,
+        createdAt: dt, createdBy: 'emp_admin', createdByName: 'Fathima Nazar' });
+    });
 
     /* ---- sales & purchase: opening plywood stock, invoices and raw-material purchases ---- */
     [['sub_ply_mr', 'thk_9', 500, 620], ['sub_ply_bwr', 'thk_12', 400, 980], ['sub_ply_mr', 'thk_18', 200, 1150]].forEach(function (o) {

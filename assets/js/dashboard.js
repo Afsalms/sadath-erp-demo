@@ -16,7 +16,8 @@
     init: function () {
       var today = PP.today();
       var canAcc = PP.Auth.can('accounts.view');
-      var canSlips = PP.Auth.can('slips.view');
+      var wbOn = PP.Company.has('weighbridge');
+      var canSlips = wbOn && PP.Auth.can('slips.view');
       var user = PP.Auth.user();
       var slips = DB.where('slips', function (s) { return s.status !== 'Void'; });
       var todays = slips.filter(function (s) { return s.date === today; });
@@ -30,26 +31,23 @@
         title: 'Dashboard', crumbs: [{ label: 'Dashboard' }],
         subtitle: greet + ', ' + PP.esc(user.name.split(' ')[0]) + '. Here is <b>' + PP.esc(PP.Company.current().name || '') + '</b> on ' + PP.fmt.date(today) + '.' +
           (PP.Company.list().length > 1 ? ' <span class="text-muted">Switch company at the top to see another company\'s books.</span>' : ''),
-        actions: (PP.Auth.can('slips.create') ? '<a class="btn btn-primary" href="' + PP.url('weighbridge/slip-form.html') + '"><i class="bi bi-plus-lg"></i> New weighing slip</a>' : '') +
+        actions: (wbOn && PP.Auth.can('slips.create') ? '<a class="btn btn-primary" href="' + PP.url('weighbridge/slip-form.html') + '"><i class="bi bi-plus-lg"></i> New weighing slip</a>' : '') +
           (canAcc && PP.Auth.can('accounts.manage') ? '<a class="btn btn-light" href="' + PP.url('accounts/payments.html?action=new') + '"><i class="bi bi-box-arrow-up-right"></i> Payment</a><a class="btn btn-light" href="' + PP.url('accounts/receipts.html?action=new') + '"><i class="bi bi-box-arrow-in-down-left"></i> Receipt</a>' : '')
       }));
 
       /* ---- 1. money position: payables, receivables, bank, net balance ---- */
       if (canAcc) {
-        var tot = PP.Ledger.partyTotals();
-        var bankTotal = PP.Ledger.totalMoney(null, true);
-        var cash = PP.Ledger.accountBalance(PP.Ledger.CASH);
-        var lab = PP.Ledger.labourTotals();
-        var stockVal = PP.Auth.can('stock.view') || canAcc ? PP.Stock.totalValue() : 0;
-        var gstNet = PP.Ledger.gstNet();
-        var net = PP.round2(cash + bankTotal + tot.receivable + lab.advance + stockVal - tot.payable - lab.due - Math.max(0, gstNet) + Math.max(0, -gstNet));
+        var np = PP.Ledger.netPosition();
+        var tot = { receivable: np.receivable, payable: np.payable }, bankTotal = np.bank, cash = np.cash, lab = { advance: np.labourAdvance, due: np.wagesDue };
+        var stockVal = np.stock, gstNet = np.gstNet, net = np.net;
         var top = stat('arrow-up-right-circle', 'warn', 'Total Party Payables', PP.fmt.money(tot.payable), 'Owed to suppliers', 'accounts/outstanding.html?tab=payable') +
           stat('arrow-down-left-circle', 'info', 'Total Party Receivables', PP.fmt.money(tot.receivable), 'Due from customers', 'accounts/outstanding.html?tab=receivable') +
           stat('bank', 'grey', 'Total Bank Balance', PP.fmt.money(bankTotal), 'Cash in hand ' + PP.fmt.money(cash), 'accounts/banks.html');
         top = top.replace(/col-sm-6 col-xl-4/g, 'col-sm-6 col-xl-3');
         top += '<div class="col-sm-6 col-xl-3"><div class="card pp-card pp-net-card h-100"><div class="pp-stat"><span class="pp-stat-icon" style="background:rgba(255,255,255,.14);color:#fff"><i class="bi bi-wallet2"></i></span><div class="min-w-0">' +
           '<div class="pp-stat-label">Net balance (company position)</div><div class="pp-stat-value">' + (net < 0 ? '−' : '') + PP.fmt.money(Math.abs(net)) + '</div>' +
-          '<button class="btn btn-sm p-0 text-white text-decoration-underline small border-0" type="button" data-bs-toggle="collapse" data-bs-target="#netBreak" aria-expanded="false" aria-controls="netBreak">How is this calculated?</button></div></div></div></div>';
+          '<button class="btn btn-sm p-0 text-white text-decoration-underline small border-0" type="button" data-bs-toggle="collapse" data-bs-target="#netBreak" aria-expanded="false" aria-controls="netBreak">How is this calculated?</button>' +
+          ' <a class="small text-white ms-2" href="' + PP.url('accounts/current-position.html') + '">Full report</a></div></div></div></div>';
         function br(label, v, sign) { return '<div><span>' + label + '</span><b>' + sign + ' ' + PP.fmt.money(Math.abs(v)) + '</b></div>'; }
         $p.append('<div class="row g-3 mb-2">' + top + '</div>' +
           '<div class="collapse mb-3" id="netBreak"><div class="card pp-card pp-net-card"><div class="card-body"><div class="pp-net-break">' +
@@ -78,7 +76,7 @@
 
       /* ---- 3. today at the weighbridge ---- */
       var cards = '';
-      if (canSlips || PP.Auth.can('slips.create')) {
+      if (canSlips || (wbOn && PP.Auth.can('slips.create'))) {
         cards += stat('journal-text', '', "Today's Weighing Slips", todays.length, slips.length + ' active slips in total', canSlips ? 'weighbridge/slips.html?from=' + today + '&to=' + today : null);
         cards += stat('speedometer2', 'info', "Today's Total Net Weight", PP.fmt.kg(todayNet), PP.fmt.num(todayNet / 1000, 2) + ' tonnes');
         cards += stat('cash-coin', '', "Today's Weighbridge Income", PP.fmt.money(todayCharge), todays.filter(function (s) { return s.chargeMode === 'Party'; }).length + ' charged to party account · incl. GST');

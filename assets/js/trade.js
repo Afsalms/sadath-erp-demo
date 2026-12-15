@@ -49,6 +49,8 @@
       var ply = plyCat();
       return S.items().filter(function (i) {
         if (isSale) return i.categoryId === ply && (S.balance(i.key, null, rec && rec.id) > 0 || used.indexOf(i.key) !== -1);
+        var code = (DB.get('categories', i.categoryId) || {}).code;
+        if (code === 'CHEMICAL' && !PP.Company.has('resin') && used.indexOf(i.key) === -1) return false;
         return i.categoryId !== ply && (i.active || used.indexOf(i.key) !== -1);
       }).sort(function (a, b) { return a.label.localeCompare(b.label); });
     }

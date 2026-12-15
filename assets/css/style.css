@@ -446,3 +446,14 @@ div.invalid-feedback[id$="-error"] { display: block; }
   .trade-parties, .trade-foot { grid-template-columns: 1fr; }
   .trade-lines { font-size: .78rem; }
 }
+
+/* inline quick add (new party / vehicle on the slip form) */
+.pp-quick-add { border: 1px dashed var(--pp-green-300, #9cc5a9); background: var(--pp-green-50, #f1f8f3); border-radius: .6rem; padding: .75rem; }
+
+/* Current Position report */
+.pp-table tr.pp-subhead td { background: var(--pp-grey-50, #f6f7f6); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--pp-grey-700, #495057); }
+.pp-table tr.pp-subtotal td { border-top: 1px solid var(--pp-grey-300, #dee2e6); font-weight: 600; }
+.pp-net-card .bg-white { border-radius: 0 0 var(--pp-radius) var(--pp-radius); }
+@media (max-width: 767.98px) {
+  .table-cards tr.pp-subhead { background: transparent; border: 0; box-shadow: none; padding: .5rem 0 0; }
+}

@@ -99,7 +99,7 @@ window.PP = window.PP || {};
 
   /* ---------- small UI pieces ---------- */
   PP.statusBadge = function (s) {
-    var map = { Active: 'success', Inactive: 'secondary', Void: 'danger' };
+    var map = { Active: 'success', Inactive: 'secondary', Void: 'danger', Draft: 'warning' };
     return '<span class="badge rounded-pill text-bg-' + (map[s] || 'light') + ' pp-badge">' + PP.esc(s) + '</span>';
   };
   PP.loadingHtml = function (text) {

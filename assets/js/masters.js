@@ -131,6 +131,8 @@
         STATUS,
         { name: 'code', label: 'Document code', placeholder: 'e.g. PPL', col: 'col-md-6 js-own-only', attrs: ' style="text-transform:uppercase" maxlength="6" autocomplete="off"',
           help: 'Goes in front of this company\'s numbers, e.g. <b>PPL</b>/WB/26-27/0001, so every company has separate numbers. Changing it affects new documents only.' },
+        { name: 'modules', label: 'What this company does', type: 'checks', col: 'col-12 js-own-only', options: PP.MODULES.map(function (m) { return { value: m.key, label: m.label + ' — ' + m.help }; }),
+          help: 'Only ticked parts show in the menu and dashboard for this company. Unticking hides them; no data is deleted.' },
         { name: 'gstin', label: 'GSTIN', placeholder: 'e.g. 32AAACP1234F1Z5', attrs: ' style="text-transform:uppercase" autocomplete="off" maxlength="15"',
           help: 'For the own company this turns on GST: weighbridge charges and purchases use it, and its state decides CGST + SGST or IGST.' },
         { name: 'address', label: 'Address', type: 'textarea', col: 'col-12', placeholder: 'Street, place, district – PIN', required: true }
@@ -169,8 +171,13 @@
           { label: 'Status', render: function (r) { return PP.statusBadge(r.status); } }
         ];
       },
-      toForm: function (r) { return $.extend({}, r, { isOwn: r.isOwn ? 'Yes' : 'No' }); },
-      toRecord: function (d) { return { name: d.name, phone: d.phone, isOwn: d.isOwn === 'Yes', code: d.isOwn === 'Yes' ? (d.code || '').toUpperCase() : '', gstin: (d.gstin || '').toUpperCase(), address: d.address, status: d.status }; },
+      toForm: function (r) { return $.extend({}, r, { isOwn: r.isOwn ? 'Yes' : 'No', modules: r.isOwn ? PP.Company.modules(r) : PP.DEFAULT_MODULES.slice() }); },
+      defaults: function () { return { modules: PP.DEFAULT_MODULES.slice() }; },
+      toRecord: function (d) {
+        var own = d.isOwn === 'Yes';
+        return { name: d.name, phone: d.phone, isOwn: own, code: own ? (d.code || '').toUpperCase() : '', gstin: (d.gstin || '').toUpperCase(), address: d.address, status: d.status,
+          modules: own ? $('[name=modules]:checked').map(function () { return this.value; }).get() : [] };
+      },
       formReady: function ($form) {
         function sync() { $('.js-own-only').toggleClass('d-none', $('[name=isOwn]:checked').val() !== 'Yes'); }
         $form.on('change', '[name=isOwn]', sync);
@@ -178,6 +185,7 @@
       },
       inUse: function (id) { return slipsUsing('companyId', id); },
       viewRows: function (r) { return [['Company Name', PP.esc(r.name)], ['Phone', PP.esc(r.phone)], ['Own Company', r.isOwn ? 'Yes — has its own books' + (r.id === PP.Company.id() ? ' <span class="badge text-bg-primary pp-badge">Currently selected</span>' : '') : 'No'], ['Document code', r.isOwn ? (r.code ? '<span class="pp-num fw-semibold">' + PP.esc(r.code) + '</span> — numbers look like ' + PP.esc(r.code) + '/WB/' + PP.financialYear() + '/0001' : '<span class="text-danger">Not set</span>') : '—'],
+          ['What this company does', r.isOwn ? (PP.Company.modules(r).map(function (k) { return '<span class="badge text-bg-light pp-badge me-1">' + PP.esc((PP.MODULES.filter(function (m) { return m.key === k; })[0] || { label: k }).label) + '</span>'; }).join('') || '<span class="text-muted">Nothing ticked</span>') : '—'],
           ['GSTIN', PP.esc(r.gstin) || '<span class="text-muted">Not registered</span>'], ['Address', PP.esc(r.address)], ['Status', PP.statusBadge(r.status)], ['Weighing slips', slipsUsing('companyId', r.id)]]; }
     },
 

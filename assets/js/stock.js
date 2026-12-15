@@ -23,10 +23,10 @@ PP.pages = PP.pages || {};
 
   /* Stock categories. Raw materials are counted in kg; veneer and plywood in
      sheets, kept separately per subcategory × size × thickness. */
-  PP.STOCK_CODES = ['WOOD', 'UNSIZE', 'WASTE', 'RESIN', 'VENEER', 'PLYWOOD'];
+  PP.STOCK_CODES = ['WOOD', 'UNSIZE', 'WASTE', 'RESIN', 'CHEMICAL', 'VENEER', 'CORE', 'PLYWOOD'];
   PP.SHEET_CODES = ['PLYWOOD'];
   /* Veneer is counted in square feet (the veneer BOM gives sq ft per ton of logs). */
-  PP.SQFT_CODES = ['VENEER'];
+  PP.SQFT_CODES = ['VENEER', 'CORE'];
   /* Plywood is kept per grade × size × thickness. A veneer type already
      includes its length and thickness (e.g. Jungle-3feet-1.5mm), so veneer is
      kept per subcategory only. */
@@ -91,7 +91,7 @@ PP.pages = PP.pages || {};
     /** Own company + Wood/Unsize/Waste slip → stock in. */
     postSlip: function (slip) {
       var rows = [];
-      if (slip.status !== 'Void' && slip.scenario && Stock.isStockCategory(slip.categoryId)) {
+      if (slip.status !== 'Void' && slip.status !== 'Draft' && slip.scenario && Stock.isStockCategory(slip.categoryId)) {
         var qty = Stock.slipQty(slip);
         var veh = DB.get('vehicles', slip.vehicleId) || {};
         if (qty > 0) rows.push(Stock.row(Stock.key(slip.categoryId, slip.subcategoryId), {
@@ -165,6 +165,13 @@ PP.pages = PP.pages || {};
         if (v.status !== 'Active') return;
         add(PP.Production.lineKey(v));
         add(PP.Production.vbomLogKey(v));
+        if (v.wasteKgPerTon) add(PP.Production.wasteKey(v));
+        if (v.shortCoreSqftPerTon) add(PP.Production.shortCoreKey());
+      });
+      (DB.all('resinBoms') || []).forEach(function (r) {
+        if (r.status !== 'Active') return;
+        add(PP.Production.resinOutputKey(r));
+        (r.lines || []).forEach(function (l) { add(l.key); });
       });
       var order = {};
       Stock.stockCategories().forEach(function (c, i) { order[c.id] = i; });
@@ -202,27 +209,36 @@ PP.pages = PP.pages || {};
 
   /* ===================================================================
      PRODUCTION ENGINE (posting only — screens are in production.js)
-     Veneer production: logs (kg) out → veneer (sq ft) in.
-     Plywood production: veneer (sq ft) + resin (kg) out → plywood sheets in.
-     Output value = cost of what was used (at average cost) + labour/other
-     cost, so stock is valued at production cost.
+     Veneer production: logs (kg) out → veneer (sq ft) in, plus by-products
+       (waste kg, short core sq ft) at no cost.
+     Plywood / resin production: one entry holds several products
+       (BOM × boards or batches); each product's materials go out at average
+       cost and its output comes in at materials + labour/other cost.
      =================================================================== */
+  function catByCode(code, fallback) { var c = DB.all('categories').filter(function (x) { return x.code === code; })[0]; return c ? c.id : fallback; }
+  function sumExp(list) { return (list || []).reduce(function (s, e) { return s + (Number(e.amount) || 0); }, 0); }
   PP.Production = {
     bomOutputKey: function (b) { return Stock.key(plywoodCat(), b.subcategoryId, b.sizeId, b.thicknessId); },
     bomName: function (b) {
       var g = DB.get('subcategories', b.subcategoryId), sz = DB.get('sizes', b.sizeId), th = DB.get('thicknesses', b.thicknessId);
       return (g ? g.name + ' · ' : '') + (sz ? sz.name : '?') + ' · ' + (th ? th.name : '?');
     },
+    /** Labour + named other expenses for one unit (board, sq ft or batch). */
+    extraPerUnit: function (b) { return PP.round2((Number(b.labour !== undefined ? b.labour : b.otherCost) || 0) + sumExp(b.expenses)); },
+    sumExpenses: sumExp,
     /** Active veneer BOM for a veneer type, if any. */
     veneerBomFor: function (subId) {
       return DB.where('veneerBoms', function (v) { return v.subcategoryId === subId && v.status === 'Active'; })[0] || null;
     },
     vbomLogKey: function (v) { return Stock.key(v.logCategoryId, v.logSubId); },
+    wasteKey: function (v) { return Stock.key(catByCode('WASTE', 'cat_waste'), v.wasteSubId || null); },
+    shortCoreKey: function () { return Stock.key(catByCode('CORE', 'cat_core'), 'sub_core_short'); },
+    resinOutputKey: function (r) { return Stock.key(catByCode('RESIN', 'cat_resin'), r.resinSubId || null); },
     /**
-     * Veneer production: logs (kg) out → veneer (sq ft) in.
-     * p.consumption [{key, qty}] logs actually used; p.outputs [{subcategoryId, qty, needKg, logKey, labour}];
-     * p.otherCost labour/other for the run. Log cost is shared between the veneer types by the
-     * BOM value of logs each one needs; labour by each type's BOM labour.
+     * Veneer production.
+     * p.consumption [{key, qty}] logs used; p.outputs [{subcategoryId, qty, needKg, logKey, labour}];
+     * p.byproducts [{key, qty}] waste / short core (no cost); p.otherCost labour + other for the run.
+     * Log cost is shared between veneer types by the BOM value of logs each needs; labour by BOM labour.
      */
     postVeneer: function (p) {
       var rows = [], cost = 0, ts = p.date + 'T' + (p.createdAt || '').slice(11, 19);
@@ -237,31 +253,40 @@ PP.pages = PP.pages || {};
       var wSum = w.reduce(function (a, b) { return a + b; }, 0);
       var lab = outs.map(function (o) { return Number(o.labour) || 0; }), labSum = lab.reduce(function (a, b) { return a + b; }, 0);
       var sheets = outs.reduce(function (a, o) { return a + Number(o.qty || 0); }, 0);
+      var logs = PP.fmt.kg((p.consumption || []).reduce(function (s, l) { return s + Number(l.qty); }, 0));
       outs.forEach(function (o, i) {
         var share = (wSum ? cost * w[i] / wSum : sheets ? cost * o.qty / sheets : 0) + (labSum ? other * lab[i] / labSum : sheets ? other * o.qty / sheets : 0);
-        rows.push(Stock.row(PP.Production.lineKey(o), {
-          date: p.date, ts: ts + 'z', ref: p.number, kind: 'PROD_IN', qtyIn: Number(o.qty), value: PP.round2(share),
-          description: 'Veneer from peeling · ' + PP.fmt.kg((p.consumption || []).reduce(function (s, l) { return s + Number(l.qty); }, 0)) + ' logs'
-        }));
+        rows.push(Stock.row(PP.Production.lineKey(o), { date: p.date, ts: ts + 'z', ref: p.number, kind: 'PROD_IN', qtyIn: Number(o.qty), value: PP.round2(share), description: 'Veneer from peeling · ' + logs + ' logs' }));
+      });
+      (p.byproducts || []).forEach(function (b) {
+        if (Number(b.qty) > 0) rows.push(Stock.row(b.key, { date: p.date, ts: ts + 'zz', ref: p.number, kind: 'PROD_IN', qtyIn: Number(b.qty), value: 0, description: 'By-product of peeling (no cost)' }));
       });
       Stock.post('production', p.id, rows);
       return PP.round2(cost);
     },
-    postPlywood: function (p) {
-      var rows = [], cost = 0;
-      (p.consumption || []).forEach(function (l) {
-        if (!(Number(l.qty) > 0)) return;
-        var c = PP.round2(l.qty * Stock.avgCost(l.key, p.id));
-        cost += c;
-        rows.push(Stock.row(l.key, { date: p.date, ts: p.date + 'T' + (p.createdAt || '').slice(11, 19), ref: p.number, kind: 'PROD_OUT', qtyOut: Number(l.qty), description: 'Used for ' + p.boards + ' boards of ' + p.productName, costOut: c }));
+    /**
+     * Plywood or resin production with several products in one entry.
+     * p.items [{productName, outputKey, outQty, consumption [{key, qty}], otherCost}].
+     * Sets item.materialsCost; returns the total materials cost.
+     */
+    postItems: function (p) {
+      var rows = [], total = 0, ts = p.date + 'T' + (p.createdAt || '').slice(11, 19);
+      (p.items || []).forEach(function (it, i) {
+        var cost = 0;
+        (it.consumption || []).forEach(function (l) {
+          if (!(Number(l.qty) > 0)) return;
+          var c = PP.round2(l.qty * Stock.avgCost(l.key, p.id));
+          cost += c;
+          rows.push(Stock.row(l.key, { date: p.date, ts: ts + i, ref: p.number, kind: 'PROD_OUT', qtyOut: Number(l.qty), description: 'Used for ' + it.productName, costOut: c }));
+        });
+        it.materialsCost = PP.round2(cost);
+        total += cost;
+        var other = PP.round2(it.otherCost || 0);
+        rows.push(Stock.row(it.outputKey, { date: p.date, ts: ts + i + 'z', ref: p.number, kind: 'PROD_IN', qtyIn: Number(it.outQty), value: PP.round2(cost + other),
+          description: (p.kind === 'resin' ? 'Resin made' : 'Pressed') + ' · materials ' + PP.fmt.money(cost) + (other ? ' + labour/other ' + PP.fmt.money(other) : '') }));
       });
-      var other = PP.round2(p.otherCost || 0);
-      rows.push(Stock.row(p.outputKey, {
-        date: p.date, ts: p.date + 'T' + (p.createdAt || '').slice(11, 19) + 'z', ref: p.number, kind: 'PROD_IN', qtyIn: Number(p.boards), value: PP.round2(cost + other),
-        description: 'Pressed · materials ' + PP.fmt.money(cost) + (other ? ' + labour/other ' + PP.fmt.money(other) : '')
-      }));
       Stock.post('production', p.id, rows);
-      return PP.round2(cost);
+      return PP.round2(total);
     }
   };
   function veneerCat() { var c = DB.all('categories').filter(function (x) { return x.code === 'VENEER'; })[0]; return c ? c.id : 'cat_veneer'; }
@@ -289,7 +314,7 @@ PP.pages = PP.pages || {};
     var href = m.sourceType === 'slip' ? 'weighbridge/slip-details.html?id=' + m.sourceId
       : m.sourceType === 'purchase' ? 'trade/purchases.html?view=' + m.sourceId
       : m.sourceType === 'sale' ? 'trade/sales.html?view=' + m.sourceId
-      : prod ? 'production/' + (prod.kind === 'veneer' ? 'veneer' : 'plywood') + '.html?view=' + m.sourceId
+      : prod ? 'production/' + (prod.kind || 'plywood') + '.html?view=' + m.sourceId
         : 'inventory/stock-movement.html?view=' + m.sourceId;
     var ok = m.sourceType === 'slip' ? PP.Auth.can('slips.view') : m.sourceType === 'production' ? PP.Auth.can('production.view')
       : m.sourceType === 'purchase' ? PP.Auth.can('purchase.view') : m.sourceType === 'sale' ? PP.Auth.can('sales.view') : true;

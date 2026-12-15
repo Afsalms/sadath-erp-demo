@@ -64,7 +64,7 @@ window.PP = window.PP || {};
   };
   /* HSN + GST per item: a category sets the defaults; each subcategory follows
      them unless it has its own value (sub.ownHsn / sub.ownGst). */
-  PP.DEFAULT_HSN = { WOOD: '4403', UNSIZE: '4403', WASTE: '4401', CORE: '4408', VENEER: '4408', PLYWOOD: '4412', RESIN: '3909' };
+  PP.DEFAULT_HSN = { WOOD: '4403', UNSIZE: '4403', WASTE: '4401', CORE: '4408', VENEER: '4408', PLYWOOD: '4412', RESIN: '3909', CHEMICAL: '2912' };
   /** System categories added after the first release are created for existing data. */
   PP.ensureSystemCategories = function () {
     var cats = DB.all('categories');
@@ -72,6 +72,16 @@ window.PP = window.PP || {};
     if (!cats.some(function (c) { return c.code === 'VENEER'; })) {
       DB.insert('categories', { id: 'cat_veneer', name: 'Veneer', code: 'VENEER', gstRate: 18, hsn: PP.DEFAULT_HSN.VENEER, system: true, status: 'Active', sort: 4.5 });
     }
+  };
+  /** When any own company makes resin: a Chemicals category (kg) with Formalin and Powder. */
+  PP.ensureChemicals = function () {
+    if (!DB.all('categories').length) return;
+    var needed = PP.Company.all().some(function (c) { return PP.Company.has('resin', c); });
+    if (!needed || DB.all('categories').some(function (c) { return c.code === 'CHEMICAL'; })) return;
+    DB.insert('categories', { id: 'cat_chem', name: 'Chemicals', code: 'CHEMICAL', gstRate: 18, hsn: PP.DEFAULT_HSN.CHEMICAL, system: true, status: 'Active', sort: 7.5 });
+    [['formalin', 'Formalin', '2912'], ['powder', 'Powder', '']].forEach(function (x) {
+      if (!DB.get('subcategories', 'sub_chem_' + x[0])) DB.insert('subcategories', { id: 'sub_chem_' + x[0], categoryId: 'cat_chem', name: x[1], status: 'Active', ownHsn: false, ownGst: false });
+    });
   };
   PP.ensureHsn = function () {
     DB.all('categories').forEach(function (c) {
@@ -137,7 +147,7 @@ window.PP = window.PP || {};
 
   /** Purchase scenarios: own company + one of these category codes. */
   PP.PURCHASE_SCENARIOS = {
-    WOOD: { label: 'Wood', formula: '(Net Weight − Deduction) × Rate − Union Charge − Tea Charge', extended: true },
+    WOOD: { label: 'Wood', formula: '(Net Weight − Deduction) × Rate − Union Charge', extended: true },
     WASTE: { label: 'Waste', formula: 'Net Weight × Rate', extended: false },
     UNSIZE: { label: 'Unsize', formula: 'Net Weight × Rate', extended: false }
   };
@@ -150,7 +160,8 @@ window.PP = window.PP || {};
   PP.calcNetRate = function (scenario, s) {
     var net = Number(s.net) || 0, rate = Number(s.rate) || 0;
     if (scenario === 'WOOD') {
-      return PP.round2((net - (Number(s.deduction) || 0)) * rate - (Number(s.unionCharge) || 0) - (Number(s.teaCharge) || 0));
+      // tea is our own cash expense, not cut from the supplier
+      return PP.round2((net - (Number(s.deduction) || 0)) * rate - (Number(s.unionCharge) || 0));
     }
     if (scenario === 'WASTE' || scenario === 'UNSIZE') return PP.round2(net * rate);
     return 0;
@@ -181,7 +192,7 @@ window.PP = window.PP || {};
 
     /* ----- weighing slip ----- */
     slipRows: function (slip) {
-      if (slip.status === 'Void') return [];
+      if (slip.status === 'Void' || slip.status === 'Draft') return [];
       var rows = [];
       var veh = DB.get('vehicles', slip.vehicleId) || {};
       var cat = DB.get('categories', slip.categoryId) || {};
@@ -208,9 +219,7 @@ window.PP = window.PP || {};
         var desc = catLabel + ' purchase · ' + PP.fmt.kg(slip.net);
         if (slip.scenario === 'WOOD' && Number(slip.deduction)) desc += ' − ' + PP.fmt.kg(slip.deduction) + ' deduction';
         desc += ' @ ' + PP.fmt.money(slip.rate) + '/kg';
-        if (slip.scenario === 'WOOD' && (Number(slip.unionCharge) || Number(slip.teaCharge))) {
-          desc += ' less union ' + PP.fmt.money(slip.unionCharge) + ', tea ' + PP.fmt.money(slip.teaCharge);
-        }
+        if (slip.scenario === 'WOOD' && Number(slip.unionCharge)) desc += ' less union ' + PP.fmt.money(slip.unionCharge);
         if (slip.gstAmount) desc += ' + GST ' + slip.gstRate + '% ' + PP.fmt.money(slip.gstAmount);
         rows.push(entry({
           date: slip.date, ts: slip.createdAt, ref: slip.slipNo, type: 'PURCHASE',
@@ -218,6 +227,13 @@ window.PP = window.PP || {};
           description: desc, debit: payable, partyCredit: payable, mode: 'On account',
           plAmount: PP.round2(slip.netRate), taxable: PP.round2(slip.taxable || 0), hsn: slip.hsn || '',
           gst: PP.round2(slip.gstAmount || 0), gstRate: slip.gstRate || 0, gstDir: slip.gstAmount ? 'input' : null
+        }));
+      }
+      var tea = PP.round2(Number(slip.teaCharge) || 0);
+      if (slip.scenario === 'WOOD' && tea > 0) {
+        rows.push(entry({
+          date: slip.date, ts: slip.createdAt + 'z', ref: slip.slipNo, type: 'EXPENSE', partyId: slip.partyId, account: 'Tea Expense',
+          description: 'Tea paid in cash · ' + (veh.number || '') + ' · ' + catLabel, debit: tea, cashDelta: -tea, mode: 'Cash', plAmount: tea
         }));
       }
       return rows;
@@ -329,6 +345,14 @@ window.PP = window.PP || {};
       return PP.round2(Ledger.partyEntries(partyId).reduce(function (s, e) {
         return s + e.partyDebit - e.partyCredit;
       }, Ledger.partyOpening(p)));
+    },
+    /** Company position: money + stock + what we are owed − what we owe (shared by dashboard and the Current Position report). */
+    netPosition: function () {
+      var tot = Ledger.partyTotals(), lab = Ledger.labourTotals(), gstNet = Ledger.gstNet();
+      var o = { cash: Ledger.accountBalance(Ledger.CASH), bank: Ledger.totalMoney(null, true), receivable: tot.receivable, payable: tot.payable,
+        labourAdvance: lab.advance, wagesDue: lab.due, stock: PP.Stock ? PP.Stock.totalValue() : 0, gstNet: gstNet };
+      o.net = PP.round2(o.cash + o.bank + o.receivable + o.labourAdvance + o.stock - o.payable - o.wagesDue - Math.max(0, gstNet) + Math.max(0, -gstNet));
+      return o;
     },
     partyTotals: function () {
       var recv = 0, pay = 0;

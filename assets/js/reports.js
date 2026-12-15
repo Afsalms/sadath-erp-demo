@@ -354,4 +354,102 @@
         '<div class="pp-table-count">Prototype summary to help reconcile — file returns from your accounting / GST software. Rates shown are the defaults set in PlywoodPro; confirm them with your tax consultant.</div>');
     }
   };
+
+  /* ===================================================================
+     CURRENT POSITION: customers who owe us | suppliers we owe,
+     then every raw material (and stock we made) with value,
+     then the net balance — same figure as the dashboard.
+     =================================================================== */
+  PP.pages.currentPosition = {
+    init: function () {
+      var $p = $('#pp-page'), S = PP.Stock, L = PP.Ledger;
+      $p.html(PP.pageHeader({ title: 'Current Position', crumbs: [{ label: 'Reports' }, { label: 'Current Position' }],
+        subtitle: 'Where ' + PP.esc(PP.Company.current().name) + ' stands right now: who owes us, whom we owe, the stock we hold and the net balance.',
+        actions: '<button class="btn btn-light" id="printBtn" type="button"><i class="bi bi-printer"></i> Print</button>' }));
+      $p.append('<div class="card pp-card mb-3 no-print"><div class="card-body py-2 d-flex flex-wrap gap-3 align-items-center">' +
+        '<div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="showZero"><label class="form-check-label small" for="showZero">Show parties and items with zero balance</label></div>' +
+        '<div class="pp-search ms-auto" style="min-width:220px"><i class="bi bi-search"></i><input class="form-control form-control-sm" id="q" type="search" placeholder="Search party or item"></div></div></div>' +
+        printHeader('Current Position', 'As on ' + PP.fmt.date(PP.today())) + '<div id="cpBody"></div>');
+
+      function partySide(rows, total, title, icon, cls, empty) {
+        return '<div class="col-lg-6"><div class="card pp-card h-100"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-' + icon + '"></i></span><h2>' + title + '</h2>' +
+          '<span class="ms-auto fw-bold pp-num ' + cls + '">' + PP.fmt.money(total) + '</span></div>' +
+          (rows.length ? '<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Party</th><th>Category</th><th class="text-end">Amount</th></tr></thead><tbody>' +
+            rows.map(function (r) {
+              return '<tr><td class="td-primary"><a href="' + PP.url('accounts/party-statements.html?id=' + r.p.id) + '">' + PP.esc(r.p.name) + '</a></td>' +
+                '<td data-label="Category"><span class="small text-muted">' + PP.esc(r.cat || '—') + '</span></td>' +
+                '<td class="text-end pp-num fw-semibold" data-label="Amount">' + PP.fmt.money(Math.abs(r.b)) + '</td></tr>';
+            }).join('') + '</tbody><tfoot><tr><td colspan="2" class="td-primary">Total · ' + rows.length + ' part' + (rows.length === 1 ? 'y' : 'ies') + '</td><td class="text-end pp-num ' + cls + '" data-label="Total">' + PP.fmt.money(total) + '</td></tr></tfoot></table></div>'
+            : '<div class="card-body small text-muted">' + empty + '</div>') + '</div></div>';
+      }
+      function stockTable(title, icon, items, note) {
+        var html = '', grand = 0, byCat = {};
+        items.forEach(function (i) { (byCat[i.categoryId] = byCat[i.categoryId] || []).push(i); });
+        S.stockCategories().forEach(function (c) {
+          var list = byCat[c.id];
+          if (!list) return;
+          var catVal = 0;
+          html += '<tr class="pp-subhead"><td colspan="4" class="td-primary fw-semibold">' + PP.esc(c.name) + '</td></tr>';
+          list.forEach(function (i) {
+            catVal += i.value;
+            html += '<tr><td class="td-primary">' + PP.esc(i.label.replace(/^[^·]+· /, '')) + '</td><td class="text-end pp-num" data-label="Quantity">' + S.fmtQty(i.qty, i.categoryId) + '</td>' +
+              '<td class="text-end pp-num" data-label="Avg rate">' + (i.qty ? '₹' + PP.fmt.num(i.value / i.qty, 2) + '/' + S.unitShort(i.categoryId) : '—') + '</td><td class="text-end pp-num fw-semibold" data-label="Value">' + PP.fmt.money(i.value) + '</td></tr>';
+          });
+          html += '<tr class="pp-subtotal"><td class="td-primary">' + PP.esc(c.name) + ' total</td><td class="td-empty-mobile"></td><td class="td-empty-mobile"></td><td class="text-end pp-num fw-semibold" data-label="' + PP.esc(c.name) + ' total">' + PP.fmt.money(catVal) + '</td></tr>';
+          grand += catVal;
+        });
+        return { total: grand, html: '<div class="card pp-card mb-3"><div class="card-header"><span class="pp-section-icon"><i class="bi bi-' + icon + '"></i></span><h2>' + title + '</h2><span class="ms-auto fw-bold pp-num">' + PP.fmt.money(grand) + '</span></div>' +
+          (html ? '<div class="pp-table-wrap"><table class="table pp-table table-cards align-middle mb-0"><thead><tr><th>Item</th><th class="text-end">Quantity</th><th class="text-end">Avg rate</th><th class="text-end">Value</th></tr></thead><tbody>' + html +
+            '</tbody></table></div>' : '<div class="card-body small text-muted">Nothing in stock.</div>') +
+          '<div class="pp-table-count">' + note + '</div></div>' };
+      }
+      function render() {
+        var zero = $('#showZero').is(':checked'), q = $('#q').val().trim();
+        var recv = [], pay = [];
+        DB.all('parties').forEach(function (p) {
+          if (!PP.matches(q, [p.name])) return;
+          var b = PP.round2(L.partyBalance(p.id));
+          if (b > 0.004) recv.push({ p: p, b: b, cat: nameOf('customerCategories', p.customerCategoryId) || p.type });
+          else if (b < -0.004) pay.push({ p: p, b: b, cat: nameOf('supplierCategories', p.supplierCategoryId) || p.type });
+          else if (zero) {
+            if (p.type !== 'Supplier') recv.push({ p: p, b: 0, cat: nameOf('customerCategories', p.customerCategoryId) || p.type });
+            if (p.type !== 'Customer') pay.push({ p: p, b: 0, cat: nameOf('supplierCategories', p.supplierCategoryId) || p.type });
+          }
+        });
+        recv.sort(function (a, b) { return b.b - a.b; });
+        pay.sort(function (a, b) { return a.b - b.b; });
+        var np = L.netPosition();
+        var made = ['VENEER', 'CORE', 'PLYWOOD'];
+        var items = S.items().map(function (i) { return $.extend({}, i, { qty: PP.round2(S.balance(i.key)), value: PP.round2(S.value(i.key)) }); })
+          .filter(function (i) { return (zero || Math.abs(i.qty) > 0.004) && PP.matches(q, [i.label]); });
+        function codeOf(i) { return (DB.get('categories', i.categoryId) || {}).code; }
+        var raw = stockTable('Raw materials', 'box-seam', items.filter(function (i) { return made.indexOf(codeOf(i)) === -1; }), 'Valued at average purchase / production cost, excluding GST.');
+        var rawAll = PP.round2(S.items().filter(function (i) { return made.indexOf(codeOf(i)) === -1; }).reduce(function (t, i) { return t + S.value(i.key); }, 0));
+        var own = stockTable('Made in the factory (veneer, short core, plywood)', 'layers', items.filter(function (i) { return made.indexOf(codeOf(i)) !== -1; }), 'Valued at production cost.');
+        function line(label, v, sign, cls, href) {
+          return '<tr><td class="td-primary">' + (href ? '<a href="' + PP.url(href) + '">' + label + '</a>' : label) + '</td><td class="text-end pp-num ' + (cls || '') + '" data-label="Amount">' + sign + ' ' + PP.fmt.money(Math.abs(v)) + '</td></tr>';
+        }
+        var gstLine = np.gstNet >= 0 ? line('GST payable (output − input)', np.gstNet, '−', 'pp-amount-cr', 'accounts/gst.html') : line('GST input credit', -np.gstNet, '+', '', 'accounts/gst.html');
+        $('#cpBody').html('<div class="row g-3 mb-3">' +
+          partySide(recv, np.receivable, 'Customers — they owe us', 'arrow-down-left-circle', 'pp-amount-dr', 'Nobody owes us anything.') +
+          partySide(pay, np.payable, 'Suppliers — we owe them', 'arrow-up-right-circle', 'pp-amount-cr', 'We owe nobody.') + '</div>' +
+          (q ? '<div class="small text-muted mb-2">Lists are filtered by “' + PP.esc(q) + '”; totals below are for everything.</div>' : '') +
+          raw.html + own.html +
+          '<div class="card pp-card pp-net-card"><div class="card-header border-0"><span class="pp-section-icon" style="background:rgba(255,255,255,.14);color:#fff"><i class="bi bi-wallet2"></i></span><h2 class="text-white">Net balance</h2>' +
+          '<span class="ms-auto fs-4 fw-bold pp-num text-white">' + (np.net < 0 ? '−' : '') + PP.fmt.money(Math.abs(np.net)) + '</span></div>' +
+          '<div class="bg-white"><div class="pp-table-wrap"><table class="table pp-table table-cards mb-0"><tbody>' +
+          line('Receivable from customers', np.receivable, '+', 'pp-amount-dr', 'accounts/outstanding.html?tab=receivable') +
+          line('Cash in hand', np.cash, '+', '', 'accounts/banks.html') + line('Bank balances', np.bank, '+', '', 'accounts/banks.html') +
+          line('Raw materials stock', rawAll, '+', '', 'inventory/stock.html') + line('Veneer, short core and plywood stock', np.stock - rawAll, '+', '', 'inventory/stock.html') +
+          (np.labourAdvance ? line('Advances given to labour', np.labourAdvance, '+', '', 'accounts/outstanding.html?tab=labour') : '') +
+          line('Payable to suppliers', np.payable, '−', 'pp-amount-cr', 'accounts/outstanding.html?tab=payable') +
+          (np.wagesDue ? line('Wages due to labour', np.wagesDue, '−', 'pp-amount-cr', 'accounts/outstanding.html?tab=labour') : '') + gstLine +
+          '</tbody><tfoot><tr><td class="td-primary fw-bold">Net balance</td><td class="text-end pp-num fw-bold fs-6" data-label="Net balance">' + (np.net < 0 ? '−' : '') + PP.fmt.money(Math.abs(np.net)) + '</td></tr></tfoot></table></div>' +
+          '<div class="pp-table-count">What the business is worth from the figures recorded here: money and stock it holds plus what it is owed, minus what it owes. Machinery, buildings and loans are not recorded.</div></div></div>');
+      }
+      $('#showZero, #q').on('input change', render);
+      $('#printBtn').on('click', function () { window.print(); });
+      render();
+    }
+  };
 })(window.PP, jQuery);

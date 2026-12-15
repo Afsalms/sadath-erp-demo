@@ -13,7 +13,7 @@ window.PP = window.PP || {};
   'use strict';
 
   var NS = 'pp_';
-  var DATA_VERSION = 12; // bump to force a re-seed after structural changes
+  var DATA_VERSION = 13; // bump to force a re-seed after structural changes
 
   /* ---------- helpers ---------- */
   PP.uid = function (prefix) {
@@ -38,12 +38,27 @@ window.PP = window.PP || {};
      carry `books` (the own company's id) and are only visible while that company is
      selected in the top bar. Each party keeps a separate opening balance
      per company (party.openings[companyId]). */
-  var SCOPED = { slips: 1, ledger: 1, stock: 1, stockAdjustments: 1, payments: 1, receipts: 1, incomeExpenses: 1, labourEntries: 1, banks: 1, labours: 1, productions: 1, purchases: 1, sales: 1 };
+  var SCOPED = { slips: 1, ledger: 1, stock: 1, stockAdjustments: 1, payments: 1, receipts: 1, incomeExpenses: 1, labourEntries: 1, banks: 1, labours: 1, productions: 1, purchases: 1, sales: 1, dryerLogs: 1 };
   var SCOPED_SETTINGS = { cashOpening: 1, cashOpeningDate: 1 };
   var OPENING_FIELDS = ['openingBalance', 'openingType', 'openingDate'];
   var override = null;
 
+  /* Modules an own company can switch on. Turning one off hides its menus,
+     pages and dashboard parts for that company; no data is deleted. */
+  PP.MODULES = [
+    { key: 'plywood', label: 'Plywood', help: 'Plywood BOM, plywood production and plywood sales' },
+    { key: 'veneer', label: 'Veneer', help: 'Veneer BOM, veneer production (peeling) and the dryer log' },
+    { key: 'resin', label: 'Resin', help: 'Resin BOM and resin production; adds the Chemicals category (formalin, powder)' },
+    { key: 'weighbridge', label: 'Weighbridge', help: 'Weighing slips, weighbridge income and the slip register' }
+  ];
+  PP.DEFAULT_MODULES = ['plywood', 'veneer'];
   PP.Company = {
+    /** Modules switched on for a company (default for older records: everything but resin). */
+    modules: function (c) {
+      c = c || PP.Company.current() || {};
+      return Array.isArray(c.modules) ? c.modules : ['plywood', 'veneer', 'weighbridge'];
+    },
+    has: function (key, c) { return PP.Company.modules(c).indexOf(key) !== -1; },
     /** Every active own company, in name order. */
     all: function () {
       return read('companies', []).filter(function (c) { return c.isOwn && c.status === 'Active'; })
@@ -269,7 +284,7 @@ window.PP = window.PP || {};
       var key = slip.id + ':' + slot;
       return PP.Images.get(key).then(function (blob) {
         if (blob) return URL.createObjectURL(blob);
-        if (!slip.sample) return null;
+        if (!slip.sample || (slip.images && slip.images[slot] === false)) return null;
         return PP.Images.samplePicture(slip, slot).then(function (b) {
           return PP.Images.put(key, b).then(function () { return URL.createObjectURL(b); });
         });
